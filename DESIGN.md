@@ -118,12 +118,20 @@ Kubernetes 보안 기준선(Pod Security Standards, NetworkPolicy, RBAC 최소�
 | Rahman, Shamim, Bose, Pandita, "Security Misconfigurations in Open Source Kubernetes Manifests: An Empirical Study", ACM TOSEM 2023, DOI 10.1145/3579639 | 92개 저장소, 2,039개 매니페스트. 11개 오설정 범주. 정적 도구 SLI-KUBE | ✅ 서지(Crossref), 🔎 요지 |
 | Minna, Massacci, Tuma, "Analyzing and mitigating (with LLMs) the security misconfigurations of Helm charts from Artifact Hub", Empirical Software Engineering 2025, DOI 10.1007/s10664-025-10688-0 (arXiv:2403.09537) | Artifact Hub 차트에 여러 정적 분석기를 돌려 도구 간 공통·고유 탐지 비교, LLM 수정 평가 | ✅ 서지(Crossref), 🔎 요지 |
 | Minna, Blaise, Massacci, Tuma, "Automated Security Repair for Helm Charts", ICSE 2024 Companion, DOI 10.1145/3639478.3643534 | 상위 60개 차트, 7개 분석기. 자동 수정이 **애플리케이션 기능을 깨는지** 차트별 기능 프로파일로 확인(배포 기반 동적 단계 있음). 도구 버그·불일치 보고 | ✅ 서지(Crossref), 초록(Semantic Scholar) |
-| Krieger, Gierlinger, Shaikh, Kahlhofer, "A Comparison of Kubernetes Compliance Standards and Configuration Scanners", arXiv:2606.24438 (2026-06) | 지침 8종 비교로 79개 권고 벤치마크 구성, 정적 스캐너 10종의 커버리지·점수 불일치 측정 | ✅ 초록(arXiv). 본문 미독 |
-| Bufalino, Martin-Navarro, Di Francesco, Aura, "Inside Job: Defending Kubernetes Clusters Against Network Misconfigurations", arXiv:2506.21134 (2025-06) | 287개 오픈소스 애플리케이션의 네트워크 오설정(횡적 이동 관점) 634건, 책임 있는 공개 | ✅ 초록(arXiv). 측정 방법(정적/동적) 미독 |
-| Cesarano, Natella, "KubeFence: Security Hardening of the Kubernetes Attack Surface", arXiv:2504.11126 (2025-04) | Operator 설정을 분석해 RBAC보다 세밀한 API 요청 필터링 | ✅ 초록(arXiv) |
-| Ghorab, Abdel Latif, Saied, "Kubernetes Misconfigurations in the Wild: Taxonomy, Evolution, and Automated Repair with Large Language Models", arXiv:2609.27030 (2026-09) | Stack Overflow 이슈 2,662건 기반 분류, LLM 수정 + 스키마 검증 프레임워크 | ✅ 초록(arXiv) |
+| Krieger, Gierlinger, Shaikh, Kahlhofer, "A Comparison of Kubernetes Compliance Standards and Configuration Scanners", arXiv:2606.24438 (2026-06) | 지침 8종(CIS 1.12, NSA-CISA, STIG, BSI, PCI 등)에서 79개 권고를 뽑고, **권고마다 규칙 하나만 위반하는 매니페스트 241개**(cdk8s 생성)로 정적 스캐너 10종(Kubesec, kube-score, Polaris, Snyk, Checkov, Terrascan, KICS, KubeLinter, Trivy, Kubescape)을 기본 설정으로 채점. 레이블은 주입한 YAML 경로. **순수 정적**("Tools requiring a running cluster … were also excluded"). PSA·CNI 집행 비교 없음 | ✅ 초록(arXiv). [rev2] 본문(arXiv HTML v1) 확인. 단, 자동 추출이 약 40k자에서 잘려 뒷부분은 요약으로만 봄 |
+| Bufalino, Martin-Navarro, Di Francesco, Aura, "Inside Job: Defending Kubernetes Clusters Against Network Misconfigurations", arXiv:2506.21134 (2025-06) | Helm 차트 287개 애플리케이션의 네트워크 오설정 634건. **정적 + 런타임 혼합**: Minikube(Kubernetes 1.25)에 설치해 포트 동작과 도달성을 관찰. 정적 도구 다수(Checkov, kube-score, Kubescape, Trivy 등)와 비교. 스스로 **정답 집합이 없다**고 한계로 밝힘. PSA·RBAC 판정은 다루지 않음 | ✅ 초록(arXiv). [rev2] 본문(arXiv HTML v1) 확인. 도구 버전 목록 등 일부는 자동 추출 요약에 의존 |
+| Cesarano, Natella, "KubeFence: Security Hardening of the Kubernetes Attack Surface", arXiv:2504.11126 (2025-04) | Operator 설정을 분석해 RBAC보다 세밀한 API 요청 필터링. Kubernetes 1.28.6 2노드 클러스터에 악성 명세를 적용해 RBAC(audit2rbac 생성)와 KubeFence를 비교. PSA·NetworkPolicy, 정적 도구와 런타임 판정 비교는 없음 | ✅ 초록(arXiv). [rev2] 본문 앞부분 확인, 평가 절은 자동 추출 요약 |
+| Ghorab, Abdel Latif, Saied, "Kubernetes Misconfigurations in the Wild: Taxonomy, Evolution, and Automated Repair with Large Language Models", arXiv:2609.27030 (2026-09) | Stack Overflow 이슈 2,662건 기반 분류, Helm 차트 등에서 뽑은 설정 파일 10,000개(오설정 13,495건)에 LLM 수정 + 스키마 검증. 한계 절: "this work focuses on static structural and policy-level analysis … Extending the evaluation toward dynamic runtime validation and deployment-level testing remains an important direction for future work" | ✅ 초록(arXiv). [rev2] 본문(PDF 10쪽, 로컬 텍스트 추출) 확인 |
+| [rev2] Sgan Cohen, Malul, Meidan, Mimran, Elovici, Shabtai, "KubeGuard: LLM-Assisted Kubernetes Hardening via Configuration Files and Runtime Logs Analysis", arXiv:2509.04191 (2025-09) | 매니페스트와 **런타임 로그**를 LLM으로 분석해 과도한 권한 설정을 줄이는 추천 프레임워크(Resource Creation/Refinement) | ✅ 초록(arXiv). 본문 미독. 구조화 검색에서 새로 찾은 후보 |
 
-**본 연구의 차별점**: Minna et al.(ICSE 2024)의 동적 단계는 **수정 후 기능 회귀 확인**이고, Krieger et al.(2026)은 지침·스캐너의 **정적 커버리지**를 비교한다. 본 연구는 (1) 구성상 정답(§5)으로 정적 도구를 채점하고, (2) 같은 케이스를 집행 지점별로 배포해 **보안 통제가 실제로 집행되는지**를 관찰하며, (3) 두 판정의 차이를 유형화한다. 이 차별점은 위 연구들의 본문을 읽은 뒤 v0.1 문헌 조사에서 다시 확인한다(특히 Bufalino et al.의 측정 방법).
+**본 연구의 차별점** [rev2: 본문 확인 후 갱신]:
+
+- Krieger et al.(2026)은 본 연구와 **같은 "규칙 하나만 위반하는 합성 매니페스트" 정답 설계**를 쓴다. 차이는 범위다. 그 연구는 실행 중인 클러스터가 필요한 도구를 명시적으로 제외한 순수 정적 비교이고, 본 연구는 같은 케이스를 PSA·어드미션·CNI에 배포해 집행 결과와 대조한다. 정적 단계(RQ1)는 이 연구와 결과를 비교할 수 있게 통제 이름과 도구 목록을 맞춰 둔다(v0.1 문헌 조사 과제).
+- Bufalino et al.(2025)은 런타임 도달성 관찰을 포함하지만 정답 집합이 없고 네트워크 오설정만 다룬다. 본 연구는 사전 계산한 연결성 행렬(§5.5)을 정답으로 두고, CNI 구현 간 차이(H2)를 측정한다.
+- Minna et al.(ICSE 2024)의 동적 단계는 **수정 후 기능 회귀 확인**이다. Ghorab et al.(2026)은 런타임 검증을 향후 과제로 명시한다. KubeFence·KubeGuard는 하드닝 기법을 제안하는 연구이고, 정적 판정과 집행 결과를 비교하지 않는다.
+- 따라서 본 연구의 기여는 (1) 구성상 정답(§5)으로 정적 도구를 채점하고, (2) 같은 케이스를 집행 지점별로 배포해 **보안 통제가 실제로 집행되는지**를 관찰하며, (3) 두 판정의 차이를 유형화하는 것이다.
+
+**문헌 검색 기록** [rev2]: arXiv API 구조화 검색(2026-11-29). 질의와 적중 수: `abs:kubernetes AND abs:"pod security"` 0건, `abs:kubernetes AND abs:networkpolicy` 2건(KubeGuard, 무관 1건), `abs:helm AND abs:security AND abs:static` 0건, `abs:kubernetes AND abs:misconfiguration AND abs:runtime`은 API 응답 오류로 미완. 학회 DB(ACM DL, IEEE Xplore)와 인용 추적은 하지 않았다. 체계적 문헌 조사는 ⚠️ 미완이며 v0.1에서 질의 목록·DB·포함 기준을 정해 다시 한다.
 
 ## 3. 범위와 비범위
 
@@ -679,7 +687,8 @@ k8s-baseline-tests/
 | [rev1] NetworkPolicy 처리 지연 | 처리 시점 API로 알 수 없음, 처리 전 Pod는 보호 없이 시작 가능, allow 규칙이 늦게 적용될 수 있음 | ✅ (`network-policies.md` "Pod lifecycle") |
 | RBAC Good Practices 위험 항목 | §2.2 목록 | ✅ |
 | [rev1] 선행 연구 3편 서지 | 제목·학술지·연도·저자 Crossref 일치. ICSE 2024 companion 제목 "Automated Security Repair for Helm Charts", 기능 프로파일 단계(초록) | ✅ |
-| [rev1] arXiv 4편(2504.11126, 2506.21134, 2606.24438, 2609.27030) | 제목·저자·날짜·초록 | ✅ (arXiv API). 본문 미독 |
+| [rev1] arXiv 4편(2504.11126, 2506.21134, 2606.24438, 2609.27030) | 제목·저자·날짜·초록 | ✅ (arXiv API) |
+| [rev2] arXiv 4편 본문 | 측정 방법(정적/런타임), 데이터, 정답 유무를 §2.2 표에 반영. 2606.24438·2506.21134·2504.11126은 HTML 본문, 2609.27030은 PDF 텍스트 추출 | ✅ (본문). 2606.24438·2504.11126의 뒷부분은 자동 추출 요약 의존 |
 | NSA/CISA Kubernetes Hardening Guidance | v1.2, 2022-08 | 🔎 [rev2] 공식 PDF가 자동 요청에 HTTP 403. 다음 확인: v0.1 착수 시 수동 내려받기 |
 | [rev2] CIS Benchmark PDF 라이선스 | CC BY-NC-SA 4.0 + 비회원 약관 추가 제한(웹 게시 금지, 직접 기반 2차 저작물 금지 등) | ✅ (CIS 비회원 이용약관 원문) |
 | [rev2] CIS Kubernetes Benchmark 최신 버전 | **2.1.0**(CIS 공식 벤치마크 페이지 "Recent versions available"의 유일한 Kubernetes 항목). rev1의 2.0.1은 정정. kube-bench는 `cis-2.0`까지 | ✅ |
@@ -700,7 +709,7 @@ k8s-baseline-tests/
 | 케이스당 실행 시간, 하드웨어 요구 | 가정값. 사실 확인 대상이 아니라 측정 대상 | ⚠️ 미확인 (v0.1 파일럿 실측 후 §7.5 갱신) |
 | [rev2] kindnetd 정책 데이터플레인 fail-open | `FailOpen: true` | ✅ (kind v0.33.0 `images/kindnetd/cmd/kindnetd/main.go`) |
 | [rev2] flannel | v0.28.11, Apache-2.0, `flanneld`는 NetworkPolicy를 직접 집행하지 않음 | ✅ (GitHub API, README) |
-| 정적–런타임 비교 선행 연구 유무 | 후보 목록만 있음, 체계적 조사 안 함 | ⚠️ 미확인 |
+| 정적–런타임 비교 선행 연구 유무 | [rev2] arXiv 구조화 검색 4개 질의(§2.2 검색 기록)에서 같은 비교를 한 연구는 찾지 못함. 학회 DB·인용 추적 미실시 | ⚠️ 미확인 (v0.1 체계적 조사) |
 | GPL 도구를 별도 프로세스로 실행할 때의 라이선스 영향 | 일반적 해석상 문제 없음 | ⚖️ |
 | CIS 조항 ID만 쓰는 대응표의 라이선스 영향 | 해석 필요 | ⚖️ |
 
