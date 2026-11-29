@@ -1,7 +1,7 @@
 [project]
 name = "k8s-baseline-tests"
-version = "0.1.0"
-description = "Mutation-based benchmark comparing static Kubernetes security checks with runtime enforcement (v0.1: Pod Security Standards)"
+version = "0.2.0"
+description = "Mutation-based benchmark comparing static Kubernetes security checks with runtime enforcement (Pod Security Standards, NetworkPolicy)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]

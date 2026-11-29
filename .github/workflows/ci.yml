@@ -9,6 +9,10 @@ on:
         description: "Also run the opt-in kind runtime job (ci-mini)"
         type: boolean
         default: false
+      netpol:
+        description: "Also run the opt-in NetworkPolicy job (kindnet, 1 repeat)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,6 +40,7 @@ jobs:
           uv run --python ${{ matrix.python }} kbt lint-specs
           uv run --python ${{ matrix.python }} kbt run experiments/sample.yaml --out results/sample
           cat results/sample/report.md
+          uv run --python ${{ matrix.python }} kbt netpol run --out results/np
 
   static-tools:
     runs-on: ubuntu-latest
@@ -72,6 +77,28 @@ jobs:
         run: uv run kbt cluster up
       - name: ci-mini runtime (opt-in)
         run: KBT_KIND_TESTS=1 uv run pytest -m kind -rs
+      - name: Delete cluster
+        if: always()
+        run: uv run kbt cluster down
+
+  netpol-kind:
+    if: github.event_name == 'workflow_dispatch' && inputs.netpol
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.12.19"
+      - run: uv sync --locked
+      - name: Fetch pinned kind and kubectl
+        run: uv run kbt fetch runtime-tools
+      - name: Create local kind cluster (kindnet)
+        run: uv run kbt cluster up
+      - name: NetworkPolicy matrix on kindnet (opt-in)
+        run: |
+          uv run kbt netpol run --out results/np --runtime --cni kindnet --repeats 1 --max-minutes 20
+          cat results/np/np-report.md
       - name: Delete cluster
         if: always()
         run: uv run kbt cluster down
