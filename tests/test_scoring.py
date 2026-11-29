@@ -67,7 +67,7 @@ def _rec(cid, labels, kind="Pod", opk="violation", target=None, group="g", base=
             "expected_runtime": {}}
 
 
-def test_confusion_and_mismatch_exclusion():
+def test_confusion_with_declared_mismatch_and_reported_noise():
     recs = [
         _rec("base", {"privileged": "comply", "runAsUser": "comply"}, opk="base"),
         _rec("t1", {"privileged": "violate", "runAsUser": "comply"}, target="privileged"),
@@ -75,13 +75,15 @@ def test_confusion_and_mismatch_exclusion():
         _rec("n1", {"privileged": "comply", "runAsUser": "comply"}, opk="negative"),
     ]
     s = {
-        "base": {"privileged": "pass", "runAsUser": "flag"},   # fires on compliant base -> excluded
+        "base": {"privileged": "pass", "runAsUser": "flag"},   # baseline noise: reported, still an FP
         "t1": {"privileged": "flag", "runAsUser": "flag"},
         "t2": {"privileged": "pass", "runAsUser": "pass"},
         "n1": {"privileged": "flag", "runAsUser": "pass"},
     }
-    excluded = st.criteria_mismatch(recs, s, set())
-    assert set(excluded) == {"runAsUser"}
+    assert st.baseline_noise(recs, s) == {"runAsUser": ["base"]}
+    cm = st.confusion(st.build_pairs(recs, s, {}))
+    assert cm == {"tp": 1, "fp": 3, "fn": 1, "tn": 3}
+    excluded = st.criteria_mismatch({"runAsUser": "declared"})
     cm = st.confusion(st.build_pairs(recs, s, excluded))
     assert cm == {"tp": 1, "fp": 1, "fn": 1, "tn": 1}
     assert st.prf(cm) == {"precision": 0.5, "recall": 0.5, "f1": 0.5}
@@ -144,7 +146,7 @@ def test_runtime_and_gap_metrics():
 
 def test_invalid_and_error_leave_denominators():
     recs = [{"id": "c0", "kind": "Pod", "profile_labels": {"restricted": "violate", "baseline": "comply"},
-             "expected_runtime": {"restricted-enforce": "deny"}}]
+             "expected_runtime": {"restricted-enforce": "deny"}, "validity": {"dry_run_server": "pass"}}]
     r = rt.majority([{"case": "c0", "env": "restricted-enforce", "result": "invalid", "reason": "invalid"}])
     m = rt.score_runtime(recs, ENVS, r)["restricted-enforce"]
     assert m["enforcement_rate"] is None and m["invalid_rate"] == 1.0
