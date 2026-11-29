@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
+import re
 import shutil
 import subprocess
 import threading
@@ -20,11 +22,36 @@ from pathlib import Path
 from typing import Any
 
 from ..cases import Case
-from ..static.tools import find_binary
-from ..util import KbtError, dump_yaml, load_yaml
+from ..static.tools import cache_dir, find_binary
+from ..util import KbtError, dump_yaml, load_yaml, sha256_file
 from . import observe, safety
 
 DEFAULT_CLUSTER = "kbt-v01"
+# Kept message length. A PSA denial lists every failed check in one line; with
+# several checks it passes 500 characters, and a shorter cut loses checks the
+# PSA differential (psa_diff.py) needs.
+MAX_MESSAGE = 4000
+
+
+def kubeconfig_path(root: Path) -> Path:
+    """kbt's own kubeconfig (never ~/.kube/config): KBT_KUBECONFIG or <cache>/kubeconfig.
+
+    `kind create cluster` writes the new context here, and every kubectl call
+    reads only this file, so other clusters in the user's kubeconfig are never
+    visible to the runtime stage.
+    """
+    return Path(os.environ.get("KBT_KUBECONFIG") or cache_dir(root) / "kubeconfig")
+
+
+def tool_env(root: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env["KUBECONFIG"] = str(kubeconfig_path(root))
+    return env
+
+
+def docker_exe() -> str | None:
+    """Docker CLI: KBT_DOCKER, else `docker` on PATH (Rancher Desktop: ~/.rd/bin/docker)."""
+    return os.environ.get("KBT_DOCKER") or shutil.which("docker")
 
 
 @dataclass
@@ -44,7 +71,7 @@ class Kube:
 
     def kubectl(self, *args: str, stdin: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess[str]:
         return subprocess.run([self.exe("kubectl"), "--context", self.context, *args], input=stdin,
-                              capture_output=True, text=True, timeout=timeout)
+                              capture_output=True, text=True, timeout=timeout, env=tool_env(self.root))
 
     def get_json(self, *args: str) -> dict[str, Any]:
         p = self.kubectl("get", *args, "-o", "json")
@@ -54,9 +81,9 @@ class Kube:
 
 
 def docker_available() -> tuple[bool, str]:
-    docker = shutil.which("docker")
+    docker = docker_exe()
     if docker is None:
-        return False, "docker CLI not found"
+        return False, "docker CLI not found (set KBT_DOCKER or put docker on PATH)"
     p = subprocess.run([docker, "info", "--format", "{{.ServerVersion}}"], capture_output=True, text=True, timeout=30)
     if p.returncode != 0:
         return False, (p.stderr.strip().splitlines() or ["docker daemon not reachable"])[-1]
@@ -64,30 +91,81 @@ def docker_available() -> tuple[bool, str]:
 
 
 def ensure_safe(kube: Kube) -> None:
-    problems = safety.check_local_kind(kube.cluster, kubectl=kube.exe("kubectl"), kind=kube.exe("kind"))
+    env = tool_env(kube.root)
+    problems = safety.check_local_kind(kube.cluster, kubectl=kube.exe("kubectl"), kind=kube.exe("kind"),
+                                       docker=docker_exe() or "docker", run=lambda argv: safety.default_run(argv, env))
     if problems:
         raise KbtError("safety interlock refused to run:\n  " + "\n  ".join(problems))
 
 
-def cluster_up(root: Path, cluster: str = DEFAULT_CLUSTER) -> str:
+def pinned_manifest(text: str, images: dict[str, str]) -> str:
+    """Rewrite `image: <tag>` lines to `<tag>@<digest>`; every image must be pinned."""
+    def sub(m: re.Match[str]) -> str:
+        ref = m.group(2).strip().strip('"')
+        if "@sha256:" in ref:
+            return m.group(0)
+        if ref not in images:
+            raise KbtError(f"manifest image {ref} has no pinned digest in specs/envs/cni.yaml")
+        return f"{m.group(1)}{ref}@{images[ref]}"
+    return re.sub(r"^(\s*(?:-\s+)?image:\s*)(\S+)\s*$", sub, text, flags=re.M)
+
+
+def cni_spec(root: Path, cni: str) -> dict[str, Any]:
+    spec = load_yaml(root / "specs" / "envs" / "cni.yaml")["cnis"]
+    if cni not in spec:
+        raise KbtError(f"unknown CNI {cni}; known: {sorted(spec)}")
+    return spec[cni]
+
+
+def install_cni(root: Path, kube: Kube, cni: str) -> str:
+    spec = cni_spec(root, cni)
+    if not spec.get("manifest"):
+        return f"{cni}: built into the node image"
+    item = load_yaml(root / "specs" / "downloads.yaml")["cni"][spec["manifest"]]
+    path = cache_dir(root) / item["dest"]
+    if not path.is_file():
+        raise KbtError(f"{path} missing; run `kbt fetch cni` (network)")
+    if sha256_file(path) != item["sha256"]:
+        raise KbtError(f"{path}: checksum mismatch, run `kbt fetch cni` again")
+    text = pinned_manifest(path.read_text(encoding="utf-8"), spec["images"])
+    p = kube.kubectl("apply", "--server-side", "-f", "-", stdin=text, timeout=300)
+    if p.returncode != 0:
+        raise KbtError(f"{cni} install failed: {p.stderr.strip()[-800:]}")
+    for ns, obj in spec.get("rollout") or []:
+        p = kube.kubectl("rollout", "status", "-n", ns, obj, "--timeout=600s", timeout=660)
+        if p.returncode != 0:
+            raise KbtError(f"{cni}: {obj} not ready: {p.stderr.strip()[-500:]}")
+    p = kube.kubectl("wait", "--for=condition=Ready", "nodes", "--all", "--timeout=300s", timeout=330)
+    if p.returncode != 0:
+        raise KbtError(f"{cni}: nodes not Ready: {p.stderr.strip()[-500:]}")
+    return f"{cni} {item['version']} installed (images pinned by digest)"
+
+
+def cluster_up(root: Path, cluster: str = DEFAULT_CLUSTER, cni: str = "kindnet") -> str:
     ok, why = docker_available()
     if not ok:
         raise KbtError(f"Docker is not available ({why}); the runtime stage cannot run here")
     env = load_yaml(root / "specs" / "envs" / "psa.yaml")["cluster"]
+    kind_config = cni_spec(root, cni)["kind_config"]
     kube = Kube(root, cluster)
+    kcfg = kubeconfig_path(root)
+    kcfg.parent.mkdir(parents=True, exist_ok=True)
     p = subprocess.run([kube.exe("kind"), "create", "cluster", "--name", cluster, "--image", env["node_image"],
-                        "--config", str(root / env["kind_config"]), "--wait", "120s"],
-                       capture_output=True, text=True, timeout=900)
+                        "--config", str(root / kind_config), "--kubeconfig", str(kcfg),
+                        *(["--wait", "120s"] if cni == "kindnet" else [])],
+                       capture_output=True, text=True, timeout=900, env=tool_env(root))
     if p.returncode != 0:
         raise KbtError(f"kind create cluster failed: {p.stderr.strip()[-800:]}")
     ensure_safe(kube)
-    return f"cluster {cluster} ready ({env['node_image']})"
+    msg = install_cni(root, kube, cni)
+    return f"cluster {cluster} ready ({env['node_image']}); {msg}"
 
 
 def cluster_down(root: Path, cluster: str = DEFAULT_CLUSTER) -> str:
     kube = Kube(root, cluster)
-    p = subprocess.run([kube.exe("kind"), "delete", "cluster", "--name", cluster],
-                       capture_output=True, text=True, timeout=300)
+    p = subprocess.run([kube.exe("kind"), "delete", "cluster", "--name", cluster,
+                        "--kubeconfig", str(kubeconfig_path(root))],
+                       capture_output=True, text=True, timeout=300, env=tool_env(root))
     if p.returncode != 0:
         raise KbtError(f"kind delete cluster failed: {p.stderr.strip()[-500:]}")
     return f"cluster {cluster} deleted"
@@ -139,10 +217,10 @@ def gate_case(kube: Any, case: Case) -> dict[str, Any]:
             return {"case": case.id, "dry_run_server": "error", "message": f"namespace {ns} still terminating"}
         p = kube.kubectl("apply", "-f", "-", stdin=_ns_manifest(ns, {}))
         if p.returncode != 0:
-            return {"case": case.id, "dry_run_server": "error", "message": p.stderr.strip()[:500]}
+            return {"case": case.id, "dry_run_server": "error", "message": p.stderr.strip()[:MAX_MESSAGE]}
         p = kube.kubectl("apply", "--dry-run=server", "-f", "-", stdin=dump_yaml(manifest))
         status = "pass" if p.returncode == 0 else "fail"
-        return {"case": case.id, "dry_run_server": status, "message": (p.stderr or "").strip()[:500]}
+        return {"case": case.id, "dry_run_server": status, "message": (p.stderr or "").strip()[:MAX_MESSAGE]}
     except Exception as exc:  # noqa: BLE001 - one case must not abort the gate run
         e = _error({}, exc, t0)
         return {"case": case.id, "dry_run_server": "error", "message": e["message"]}
@@ -161,7 +239,7 @@ def run_case(kube: Any, case: Case, env_name: str, env: dict[str, Any], timeouts
     t0 = time.monotonic()
 
     def done(result: str, reason: str | None, message: str) -> dict[str, Any]:
-        return {**obs, "result": result, "reason": reason, "message": message[:500],
+        return {**obs, "result": result, "reason": reason, "message": message[:MAX_MESSAGE],
                 "seconds": round(time.monotonic() - t0, 2)}
 
     try:

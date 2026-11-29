@@ -1,0 +1,12 @@
+# kind cluster for NetworkPolicy runs with Calico (DESIGN §7.1 CNI factor).
+# The default CNI (kindnetd) is disabled; `kbt cluster up --cni calico` installs
+# the checksum-verified Calico v3.33.1 manifest with images pinned by digest
+# (specs/envs/cni.yaml). 192.168.0.0/16 is the manifest's default IPv4 pool.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  apiServerAddress: "127.0.0.1"
+  disableDefaultCNI: true
+  podSubnet: "192.168.0.0/16"
+nodes:
+  - role: control-plane

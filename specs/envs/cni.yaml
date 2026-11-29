@@ -1,0 +1,22 @@
+# CNI configurations for the NetworkPolicy runtime stage (DESIGN §7.1, §9.1).
+# Each CNI gets its own local kind cluster (same node image as the PSS stage).
+schema_version: 1
+cnis:
+  kindnet:
+    # kind's default CNI. kindnetd v20260820-69b56db7 is part of the pinned node image
+    # and embeds kube-network-policies (fail-open dataplane, DESIGN §5.5 [rev2]).
+    cluster: kbt-v01
+    kind_config: kind/cluster.yaml
+  calico:
+    cluster: kbt-np-calico
+    kind_config: kind/cluster-calico.yaml
+    manifest: calico-manifest          # key in specs/downloads.yaml `cni`
+    # Tags in the upstream manifest -> multi-arch index digests (looked up 2026-11-30
+    # with `docker buildx imagetools inspect`; amd64 and arm64 present).
+    images:
+      "quay.io/calico/calico:v3.33.1": "sha256:fc7c26a079896ada2bea3b0bd7732430e0b095a9af726ed2150fe0894d748d4b"
+      "quay.io/calico/third-party-cni-plugins:v3.33.1": "sha256:3e1f07559df83c36cc3ff6db7d288e8893893ea9517434d5d9cf1e326737b6f3"
+      "quay.io/calico/node:v3.33.1": "sha256:1820b229f4aa6192bd2fc73930fcebd724387e6b8ff944c45061e81529bbd337"
+    rollout:
+      - [kube-system, daemonset/calico-node]
+      - [kube-system, deployment/calico-kube-controllers]

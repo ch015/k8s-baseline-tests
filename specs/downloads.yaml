@@ -62,3 +62,10 @@ data:
       daemonset-apps-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/daemonset-apps-v1.json", sha256: 410871aa51ca678b861fddf530925f1fc6c9f38766975cbae3bb113c339fcecc}
       job-batch-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/job-batch-v1.json", sha256: 1dbe7c98d227ab2614d85d4e70c2d04872239bb91c4ed30abc2cfadccef40e4b}
       cronjob-batch-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/cronjob-batch-v1.json", sha256: 84c4990d07d34fb8f7b62f1fda442e8ba25da93dc77bb737c4a901e4d6ae8780}
+# CNI manifests for the opt-in NetworkPolicy stage (`kbt fetch cni`), hashed after download 2026-11-30.
+cni:
+  calico-manifest:
+    version: v3.33.1
+    url: "https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml"
+    sha256: 3368e62807b949438842e31f46c9b6df741731b4c755d0a622dd062b2cb20495
+    dest: cni/calico-v3.33.1.yaml

@@ -16,7 +16,7 @@ from pathlib import Path
 from .static.tools import cache_dir, platform_key
 from .util import KbtError, load_yaml, sha256_bytes
 
-USER_AGENT = "k8s-baseline-tests-fetch/0.1"
+USER_AGENT = "k8s-baseline-tests-fetch/0.2"
 STATIC_TOOLS = ("kubeconform", "kube-score", "kyverno")
 RUNTIME_TOOLS = ("kind", "kubectl")
 
@@ -96,4 +96,17 @@ def fetch_data(root: Path) -> list[str]:
     for fname, f in sch["files"].items():
         (sdest / fname).write_bytes(_download(f["url"], f["sha256"]))
     done.append(f"kubernetes-json-schema@{sch['version'][:8]} ({len(sch['files'])} files) sha256 ok -> {sdest}")
+    return done
+
+
+def fetch_cni(root: Path) -> list[str]:
+    """CNI manifests for the NetworkPolicy stage (specs/downloads.yaml `cni`)."""
+    spec = load_yaml(root / "specs" / "downloads.yaml").get("cni") or {}
+    done = []
+    for name, item in sorted(spec.items()):
+        data = _download(item["url"], item["sha256"])
+        dest = cache_dir(root) / item["dest"]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        done.append(f"{name} {item['version']} sha256 ok -> {dest}")
     return done
