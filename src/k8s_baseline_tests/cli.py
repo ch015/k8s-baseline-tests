@@ -1,8 +1,8 @@
 """kbt command-line interface.
 
-Offline commands:  lint-specs, generate, run, report
-Network command:   fetch            (downloads pinned tools/data, verifies SHA-256)
-Opt-in cluster:    cluster, gate, runtime, run --runtime   (local kind + Docker only)
+Offline commands:  lint-specs, generate, run, report, netpol run, pilot
+Network command:   fetch            (downloads pinned tools/data/CNI manifests, verifies SHA-256)
+Opt-in cluster:    cluster, gate, runtime, run --runtime, netpol run --runtime   (local kind + Docker only)
 """
 
 from __future__ import annotations
@@ -95,6 +95,8 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         lines += fetch.fetch_data(root)
     if args.what in ("runtime-tools",):
         lines += fetch.fetch_tools(root, fetch.RUNTIME_TOOLS)
+    if args.what in ("cni",):
+        lines += fetch.fetch_cni(root)
     for ln in lines:
         print(ln)
     return 0
@@ -105,7 +107,7 @@ def cmd_cluster(args: argparse.Namespace) -> int:
 
     root = _root(args)
     if args.action == "up":
-        print(runner.cluster_up(root, args.cluster))
+        print(runner.cluster_up(root, args.cluster, cni=args.cni))
     elif args.action == "down":
         print(runner.cluster_down(root, args.cluster))
     else:
@@ -158,8 +160,36 @@ def cmd_runtime(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_netpol(args: argparse.Namespace) -> int:
+    from .netpol import pipeline as np_pipeline
+
+    root = _root(args)
+    if args.runtime and not args.cni:
+        print("error: --runtime needs --cni (kindnet or calico)", file=sys.stderr)
+        return 2
+    res = np_pipeline.run(root, Path(args.out), runtime_cni=args.cni if args.runtime else None,
+                          cluster=args.cluster, repeats=args.repeats, max_minutes=args.max_minutes)
+    for tid, v in res["static_label_agreement"].items():
+        print(f"static {tid:12s} TP={v['tp']} FN={v['fn']} FP={v['fp']} (vs evaluator labels)")
+    for cni, m in sorted(res["runtime"].items()):
+        print(f"runtime {cni:8s} MA={_f(m['matrix_accuracy'])} FO={_f(m['false_open_rate'])} "
+              f"FC={_f(m['false_closed_rate'])} error runs={len(m['errors'])} flakiness={_f(m['flakiness'])}")
+    print(f"report: {Path(args.out) / 'np-report.md'}")
+    return 0
+
+
+def cmd_pilot(args: argparse.Namespace) -> int:
+    from . import pilot
+
+    root = _root(args)
+    res = pilot.estimate(root, Path(args.out), tools=args.tools)
+    print(dump_json(res), end="")
+    write_text(Path(args.out) / "pilot.json", dump_json(res))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="kbt", description="k8s-baseline-tests v0.1 (PSS: static vs PSA)")
+    p = argparse.ArgumentParser(prog="kbt", description="k8s-baseline-tests v0.2 (PSS: static vs PSA; NetworkPolicy: static vs CNI)")
     p.add_argument("--version", action="version", version=f"kbt {__version__}")
     p.add_argument("--root", help="repository root (default: search upwards from the current directory)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -187,7 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_report)
 
     s = sub.add_parser("fetch", help="NETWORK: download pinned tools/data and verify SHA-256")
-    s.add_argument("what", choices=["tools", "data", "all", "runtime-tools"])
+    s.add_argument("what", choices=["tools", "data", "all", "runtime-tools", "cni"])
     s.set_defaults(func=cmd_fetch)
 
     for name, helptext in (("cluster", "OPT-IN: manage the local kind cluster"),
@@ -197,6 +227,8 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--cluster", default="kbt-v01")
         if name == "cluster":
             s.add_argument("action", choices=["up", "down", "check"])
+            s.add_argument("--cni", default="kindnet", choices=["kindnet", "calico"],
+                           help="CNI for `up` (calico: kind default CNI disabled, run `kbt fetch cni` first)")
             s.set_defaults(func=cmd_cluster)
         elif name == "gate":
             s.add_argument("--out", required=True)
@@ -207,6 +239,21 @@ def build_parser() -> argparse.ArgumentParser:
             s.add_argument("--out", required=True)
             s.add_argument("--resume", action="store_true", help="skip jobs already in runtime/observations.jsonl")
             s.set_defaults(func=cmd_runtime)
+    s = sub.add_parser("netpol", help="NetworkPolicy cases: static offline; --runtime runs them on local kind")
+    s.add_argument("action", choices=["run"])
+    s.add_argument("--out", required=True)
+    s.add_argument("--runtime", action="store_true", help="OPT-IN: measure the matrix on a local kind cluster")
+    s.add_argument("--cni", choices=["kindnet", "calico"])
+    s.add_argument("--cluster", help="kind cluster name (default: from specs/envs/cni.yaml)")
+    s.add_argument("--repeats", type=int, default=3)
+    s.add_argument("--max-minutes", type=float, default=30.0)
+    s.set_defaults(func=cmd_netpol)
+
+    s = sub.add_parser("pilot", help="estimate p_d, rho and seconds per job from a finished run (offline)")
+    s.add_argument("--out", required=True, help="output directory of a `kbt run` (score.json, static/, runtime/)")
+    s.add_argument("--tools", nargs=2, default=["kyverno-pss-vpol", "kube-score"],
+                   help="tool pair for p_d (default: kyverno-pss-vpol kube-score)")
+    s.set_defaults(func=cmd_pilot)
     return p
 
 

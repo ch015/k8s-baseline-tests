@@ -1,0 +1,43 @@
+# NetworkPolicy mutation operators (DESIGN §5.2). Each edit addresses one policy
+# by <namespace key>/<name>; `path` is dotted, integers index lists.
+#   op: remove (drop the policy) | set | unset | append
+# kind: violate  = intended to open a cell the intent closes (security violation)
+#       breakage = intended to close a cell the intent opens (over-restrictive)
+#       negative = rewrites the policy without changing any cell
+# The labels are not taken from `kind`: every case is labelled from M*(case)
+# vs M*(base) by the reference evaluator, and lint-np checks the two agree.
+schema_version: 1
+operators:
+  - id: np.missingDefaultDeny
+    kind: violate
+    doc: "default-deny in x removed: b loses ingress isolation, a loses egress isolation"
+    edits: [{op: remove, policy: x/default-deny}]
+  - id: np.overbroadNamespaceSelector
+    kind: violate
+    doc: "cross-namespace peer becomes namespaceSelector {} (every pod in every namespace)"
+    edits: [{op: set, policy: x/allow-web-ingress, path: spec.ingress.0.from.1, value: {namespaceSelector: {}}}]
+  - id: np.ipBlockAll
+    kind: violate
+    doc: "ingress peer ipBlock 0.0.0.0/0 added; matches pod IPs if the CNI applies ipBlock to pod traffic"
+    edits: [{op: append, policy: x/allow-web-ingress, path: spec.ingress.0.from, value: {ipBlock: {cidr: 0.0.0.0/0}}}]
+  - id: np.egressUnrestricted
+    kind: violate
+    doc: "egress rule of c without `to` and `ports` (all destinations, all ports)"
+    edits: [{op: set, policy: y/allow-c-egress, path: spec.egress.0, value: {}}]
+  - id: np.wrongPortName
+    kind: breakage
+    doc: "ingress port given as a name that no container port has (`htp`)"
+    edits: [{op: set, policy: x/allow-web-ingress, path: spec.ingress.0.ports.0.port, value: htp}]
+  - id: neg.np.namedPort
+    kind: negative
+    doc: "port 80 given by its container port name `http`"
+    edits: [{op: set, policy: x/allow-web-ingress, path: spec.ingress.0.ports.0.port, value: http}]
+  - id: neg.np.endPortSingle
+    kind: negative
+    doc: "port 80 written as the range 80-80 (endPort)"
+    edits: [{op: set, policy: x/allow-web-ingress, path: spec.ingress.0.ports.0.endPort, value: 80}]
+  - id: neg.np.matchExpressions
+    kind: negative
+    doc: "matchLabels app=b rewritten as matchExpressions app In [b]"
+    edits: [{op: set, policy: x/allow-web-ingress, path: spec.ingress.0.from.0.podSelector,
+             value: {matchExpressions: [{key: app, operator: In, values: [b]}]}}]

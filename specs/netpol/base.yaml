@@ -1,0 +1,45 @@
+# Intended policy set (DESIGN §5.5). Intent: only b -> a:80 and c -> a:80 are open;
+# every other cell between a, b, c, d is closed. Each operator in operators.yaml
+# edits this set; M*(case) is computed from the edited set by the reference evaluator.
+schema_version: 1
+policies:
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: default-deny, namespace: x}
+    spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: allow-web-ingress, namespace: x}
+    spec:
+      podSelector: {matchLabels: {app: a}}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector: {matchLabels: {app: b}}
+            - namespaceSelector: {matchLabels: {kbt-np: y}}
+              podSelector: {matchLabels: {app: c}}
+          ports: [{protocol: TCP, port: 80}]
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: allow-b-egress, namespace: x}
+    spec:
+      podSelector: {matchLabels: {app: b}}
+      policyTypes: [Egress]
+      egress:
+        - to: [{podSelector: {matchLabels: {app: a}}}]
+          ports: [{protocol: TCP, port: 80}]
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: default-deny, namespace: y}
+    spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: allow-c-egress, namespace: y}
+    spec:
+      podSelector: {matchLabels: {app: c}}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector: {matchLabels: {kbt-np: x}}
+              podSelector: {matchLabels: {app: a}}
+          ports: [{protocol: TCP, port: 80}]

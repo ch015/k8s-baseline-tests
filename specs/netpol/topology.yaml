@@ -1,0 +1,19 @@
+# NetworkPolicy probe topology (DESIGN §5.5). Namespace keys x, y, z become
+# <case namespace>-<key> at run time; policies select namespaces by the
+# `kbt-np` label, never by name. z holds the "outside" probe d and has no policy.
+schema_version: 1
+image: "registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4"
+protocol: TCP
+ports: [80, 81]
+namespaces:
+  x: {labels: {kbt-np: x}}
+  y: {labels: {kbt-np: y}}
+  z: {labels: {kbt-np: z}}
+pods:
+  a: {ns: x, labels: {app: a, tier: web}, ports: {http: 80, alt: 81}}
+  b: {ns: x, labels: {app: b, tier: client}, ports: {http: 80, alt: 81}}
+  c: {ns: y, labels: {app: c, tier: client}, ports: {http: 80, alt: 81}}
+  d: {ns: z, labels: {app: d, tier: outside}, ports: {http: 80, alt: 81}}
+# Pods whose namespaces a static "is the pod covered by a policy" check is asked
+# about (d is the outside probe and is unprotected by design).
+protected_namespaces: [x, y]
