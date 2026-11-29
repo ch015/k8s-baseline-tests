@@ -150,7 +150,26 @@ def strip_output(tool_id: str, out: str) -> str:
         data = {"summary": data.get("summary"),
                 "resources": [{"filename": Path(r.get("filename", "")).name, "kind": r.get("kind"),
                                "status": r.get("status")} for r in data.get("resources") or []]}
-    return json.dumps(data, sort_keys=True, indent=1) + "\n"
+    return _compact(data)
+
+
+def _compact(data: Any) -> str:
+    """Stable, diff-friendly JSON: one list element per line, sorted."""
+    def line(x: Any) -> str:
+        return json.dumps(x, sort_keys=True, separators=(",", ":"))
+
+    if isinstance(data, list):
+        items = sorted(line(x) for x in data)
+        return "[\n" + ",\n".join(items) + "\n]\n"
+    body = []
+    for k in sorted(data):
+        v = data[k]
+        if isinstance(v, list):
+            items = sorted(line(x) for x in v)
+            body.append(json.dumps(k) + ":[\n" + ",\n".join(items) + "\n]")
+        else:
+            body.append(json.dumps(k) + ":" + line(v))
+    return "{\n" + ",\n".join(body) + "\n}\n"
 
 
 # ------------------------------------------------------------------ runners
