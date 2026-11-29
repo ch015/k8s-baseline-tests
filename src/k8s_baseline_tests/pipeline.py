@@ -6,12 +6,16 @@ Outputs under --out (DESIGN §9.2):
   static/<tool>.json                  normalized s_k(t, c)
   runtime/observations.jsonl          runtime observations (opt-in stage only)
   score.json                          all metrics (deterministic, no timestamps)
+  mismatches.jsonl                    static vs runtime disagreements, one row each (runtime only)
+  adjudication.csv                    form for a person to adjudicate disagreements (runtime only)
   report.md                           human-readable summary of score.json
   manifest.json                       provenance: versions, hashes, git commit, times, host
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import platform
 import shutil
@@ -24,6 +28,8 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, cases as cases_mod
+from .runtime import psa_diff
+from .scoring import mismatch as mm
 from .scoring import runtime as rt_score
 from .scoring import static as st_score
 from .specs import load_controls
@@ -120,6 +126,8 @@ def score(root: Path, exp: dict[str, Any], out: Path, static_status: dict[str, A
         "gap": None,
     }
     shats = {}
+    tools_s: dict[str, Any] = {}
+    excluded: dict[str, Any] = {}
     for tid, st in sorted(static_status.items()):
         if st["status"] != "ok":
             res["static"][tid] = {"status": st["status"], "why": st.get("why")}
@@ -134,17 +142,48 @@ def score(root: Path, exp: dict[str, Any], out: Path, static_status: dict[str, A
         m["status"] = "ok"
         res["static"][tid] = m
         shats[tid] = st_score.profile_flags(controls, data["s"], m["criteria_mismatch"])
+        tools_s[tid] = data["s"]
+        excluded[tid] = m["criteria_mismatch"]
     if observations:
         # Gate-failed (or gate-errored) cases are not test cases: they leave every runtime denominator.
         runtime_recs = [r for r in recs if r["validity"]["dry_run_server"] not in ("fail", "error")]
         r = rt_score.majority(observations)
         res["runtime"] = rt_score.score_runtime(runtime_recs, envs, r)
         res["gap"] = {tid: rt_score.score_gap(runtime_recs, envs, r, sh) for tid, sh in sorted(shats.items())}
+        checks = psa_diff.load_checks(root)
+        profiles = load_yaml(root / "specs" / "controls.yaml")["profiles"]
+        res["psa_differential"] = psa_diff.compare(runtime_recs, observations, profiles, checks)
+        rows = mm.rows(runtime_recs, envs, r, observations, tools_s, shats, excluded, checks)
+        res["mismatch_summary"] = mm.summary(rows)
+        write_text(out / "mismatches.jsonl", "".join(json.dumps(x, sort_keys=True) + "\n" for x in rows))
+        write_text(out / "adjudication.csv", adjudication_form(res, rows))
     return res
 
 
+ADJ_COLUMNS = ["source", "case", "env", "tool", "detail", "mechanical_cause", "verdict", "reviewer", "note"]
+
+
+def adjudication_form(res: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    """CSV for a person (DESIGN §5.4). verdict: a=label wrong (fix the spec), b=platform differs
+    from the docs (report as a finding), c=tool error, d=measurement error. Left empty here."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(ADJ_COLUMNS)
+    for env, m in sorted((res.get("runtime") or {}).items()):
+        for cid in m.get("expectation_mismatches") or []:
+            w.writerow(["runtime-expectation", cid, env, "", "observed result differs from expected_runtime", "", "", "", ""])
+    for level, d in sorted((res.get("psa_differential") or {}).items()):
+        for x in d["disagreements"]:
+            w.writerow(["psa-differential", x["case"], x["env"], "", f"{level}: missing_in_psa={x['missing_in_psa']} "
+                        f"extra_in_psa={x['extra_in_psa']}", "", "", "", ""])
+    for x in rows:
+        w.writerow(["static-vs-runtime", x["case"], x["env"], x["tool"], f"{x['type']} static={x['static']} "
+                    f"runtime={x['runtime']} label={x['label']}", x["cause"], "", "", ""])
+    return buf.getvalue()
+
+
 MANAGED_OUTPUTS = ("cases", "manifests", "static", "runtime", "cases.jsonl", "gate.jsonl", "score.json",
-                   "report.md", "manifest.json")
+                   "report.md", "manifest.json", "mismatches.jsonl", "adjudication.csv")
 
 
 def clear_outputs(out: Path) -> None:
@@ -203,6 +242,9 @@ def run_experiment(root: Path, exp_path: Path, out: Path, *, runtime: bool = Fal
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     exp = load_experiment(exp_path)
     out.mkdir(parents=True, exist_ok=True)
+    # Replay inputs are read before outputs are cleared: they may live in --out.
+    replay_obs = read_observations(observations_file) if observations_file is not None and not runtime else None
+    replay_gate = read_observations(gate_file) if gate_file is not None and not runtime else None
     keep = {}
     if resume:
         for name in ("gate.jsonl", "runtime/observations.jsonl"):
@@ -242,11 +284,16 @@ def run_experiment(root: Path, exp_path: Path, out: Path, *, runtime: bool = Fal
         observations = read_observations(obs_path) if obs_path.is_file() else _new
         if not obs_path.is_file():  # runners that do not stream (tests) still leave a file
             write_text(obs_path, "".join(json.dumps(o, sort_keys=True) + "\n" for o in observations))
-    elif observations_file is not None:
-        observations = read_observations(observations_file)
+    elif replay_obs is not None:
+        observations = replay_obs
         runtime_meta = {"status": f"replayed from {observations_file}"}
-        if gate_file is not None:
-            gate = read_observations(gate_file)
+        gate = replay_gate
+        # keep --out self-contained: the replayed inputs are written back, so a later
+        # replay from the same directory still finds them
+        write_text(out / "runtime" / "observations.jsonl",
+                   "".join(json.dumps(o, sort_keys=True) + "\n" for o in observations))
+        if gate is not None:
+            write_text(out / "gate.jsonl", "".join(json.dumps(g, sort_keys=True) + "\n" for g in gate))
     result = score(root, exp, out, static_status, observations, gate=gate)
     result["runtime_status"] = runtime_meta["status"] if runtime_meta else None
     result["runtime_completion"] = (runtime_meta or {}).get("per_env")

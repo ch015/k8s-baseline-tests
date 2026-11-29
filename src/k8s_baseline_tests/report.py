@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 
+WARN_NOTE = "PSA warns on the workload's pod template before API defaulting"
+
+
 def _f(v: float | None, digits: int = 3) -> str:
     return "N/A" if v is None else f"{v:.{digits}f}"
 
@@ -124,5 +127,44 @@ def render(res: dict[str, Any]) -> str:
             for env, g in by_env.items():
                 L.append(f"| `{tid}` | {env} | {g['n']} | {_f(g['disagreement_rate'])} | {_f(g['blind_spot_rate'])} | "
                          f"{_f(g['enforcement_gap_rate'])} | {_f(g['kappa'])} | {_f(g['pabak'])} | {_f(g['pa'])} | {_f(g['na'])} |")
+        ms = res.get("mismatch_summary") or {}
+        if ms:
+            L.append("")
+            L.append("### Static vs runtime mismatches by mechanical cause (mismatches.jsonl, adjudication.csv)")
+            L.append("")
+            L.append("blind-spot causes: tool_missed (tool scored a PSA-reported control as pass), no_rule (no "
+                     "mapped rule), criteria_mismatch (declared exclusion). enforcement-gap causes: "
+                     "tool_false_positive (label comply), implementation_gap_candidate (label violate, PSA allowed). "
+                     "Causes are a first reading; verdicts are left to a person.")
+            L.append("")
+            L.append("| tool / env / type | causes |")
+            L.append("|---|---|")
+            for k, v in ms.items():
+                L.append(f"| {k} | {v} |")
+        pd = res.get("psa_differential") or {}
+        if pd:
+            L.append("")
+            L.append("## PSA differential: labels vs the checks PSA reports (DESIGN §5.4)")
+            L.append("")
+            L.append("| level | source env | cases | agree | agreement | disagreements | unknown PSA summaries |")
+            L.append("|---|---|---|---|---|---|---|")
+            for level, d in sorted(pd.items()):
+                L.append(f"| {level} | {d['env']} | {d['cases']} | {d['agree']} | {_f(d['agreement'])} | "
+                         f"{len(d['disagreements'])} | {d['unknown_summaries'] or '-'} |")
+            for level, d in sorted(pd.items()):
+                w = d.get("warning_only")
+                if w:
+                    kinds = sorted({x["kind"] for x in w["disagreements"]})
+                    L.append("")
+                    L.append(f"Warning text alone ({level}, {WARN_NOTE}): {w['agree']}/{w['cases']} agree; "
+                             f"{len(w['disagreements'])} differ (kinds {kinds}, checks "
+                             f"{sorted({c for x in w['disagreements'] for c in x['missing_in_warning']})} missing).")
+            dis = [x for d in pd.values() for x in d["disagreements"]]
+            if dis:
+                L.append("")
+                L.append("First disagreements (all in score.json):")
+                for x in dis[:10]:
+                    L.append(f"- `{x['case']}` ({x['level']}): missing in PSA {x['missing_in_psa']}, "
+                             f"extra in PSA {x['extra_in_psa']}")
     L.append("")
     return "\n".join(L)

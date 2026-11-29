@@ -1,0 +1,36 @@
+# PSA check summaries -> control IDs (DESIGN §5.4 [rev5] PSA differential).
+# A PSA denial or warning has the form
+#   violates PodSecurity "<level>:<version>": <summary> (<detail>), <summary> (<detail>), ...
+# The summaries below were read from real kube-apiserver v1.37.0 output on
+# kind v0.33.0 (results of `kbt run experiments/v0.1-pss.yaml --runtime`,
+# 2026-11-30); `hostProcess` was not observed (no Windows operator) and is
+# taken from check_windowsHostProcess.go in pod-security-admission v1.37.3.
+schema_version: 1
+summaries:
+  "hostProcess": windowsHostProcess
+  "host namespaces": hostNamespaces
+  "privileged": privileged
+  "non-default capabilities": capabilities_baseline
+  "hostPath volumes": hostPathVolumes
+  "hostPort": hostPorts
+  "probe or lifecycle host": hostProbesAndHostLifecycle
+  "forbidden AppArmor profile": appArmorProfile
+  "forbidden AppArmor profiles": appArmorProfile
+  "seLinuxOptions": seLinuxOptions
+  "procMount": procMount
+  "seccompProfile": seccompProfile_baseline
+  "forbidden sysctls": sysctls
+  "restricted volume types": restrictedVolumes
+  "allowPrivilegeEscalation != false": allowPrivilegeEscalation
+  "runAsNonRoot != true": runAsNonRoot
+  "runAsUser=0": runAsUser
+  "unrestricted capabilities": capabilities_restricted
+# At level restricted PSA runs the restricted version of these checks instead of
+# the baseline one (observed: "hostPath volumes" and "non-default capabilities"
+# never appear at restricted:latest). The differential compares at check level,
+# so a baseline control maps to the check that reports it at that level.
+restricted_overrides:
+  hostPathVolumes: restrictedVolumes
+  capabilities_baseline: capabilities_restricted
+  seccompProfile_baseline: seccompProfile_restricted
+  procMount: procMount_restricted
