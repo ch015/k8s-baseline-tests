@@ -1,7 +1,7 @@
 # k8s-baseline-tests 설계 문서 (DESIGN.md)
 
-- 상태: **초안 v0.1-rev3 (v0.1 정적 단계 구현, 런타임 단계는 opt-in·미검증)**. rev2 설계에 v0.1 구현 결과를 반영한 개정본(rev3). 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
-- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3)
+- 상태: **초안 v0.1-rev4 (v0.1 정적 단계 구현, 런타임 단계는 opt-in·실클러스터 미검증)**. rev3에 v0.1 구현 독립 검토 지적을 반영한 개정본(rev4, [rev4] 표시). 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
+- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4)
 - 라이선스: MIT (본 저장소의 코드와 문서. 외부 도구, 표준 문서, 차트는 각자의 라이선스를 따른다. §4 참조)
 
 > **사실 확인 표기 규칙**
@@ -241,12 +241,14 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 - **y(t, p) ∈ {violate, comply}**: 프로파일 단위 정답. y(t, p) = violate ⇔ ∃c ∈ C_p : y(t, c) = violate.
 - **기대 런타임 결과 y_rt(t, e) ∈ {deny, deferred-deny, allow}**: 환경 e(집행 프로파일 p_e, 모드, 버전 고정, 어드미션, CNI)에서의 기대 결과. 문서 조항 근거와 함께 사전에 기록한다(예: Deployment + restricted enforce + Restricted 위반 → deferred-deny).
 - 케이스 YAML(`specs/cases/*.yaml`)의 필드: `base`, `operator`, `aux_changes`, `labels: {control: violate|comply}`, `validity: {dry_run_server: pass|fail, message}`, `expected_runtime: {env: result}`, `evidence: [링크]`.
+- [rev4] **실효 객체 전용 레이블** `effective_only`: API 기본값 처리 뒤의 Pod에서만 성립하는 위반(현재는 hostNetwork 케이스의 hostPorts)을 케이스에 표시한다. 레이블 y(t, c)는 실효 객체 기준 그대로 두고, 채점에서 이 쌍을 뺀 "제출 매니페스트 기준" 지표를 함께 보고한다(정적 도구는 제출 매니페스트만 보므로).
 
 ### 5.4 정답 검증
 
 - 첫 런타임 실행에서 기대와 관찰이 다르면 바로 "도구 오류"로 보지 않고 **조정(adjudication) 기록**을 남긴다: (a) 기대 결과를 잘못 적음 → 정답 수정, (b) 플랫폼 동작이 문서와 다름 → 발견으로 보고.
 - 정답(케이스 YAML과 기대 결과)은 **참조 Rego나 도구 매핑표보다 먼저 커밋**한다(§7.2, §11.2 순환성).
 - 두 번째 검토자가 변이 연산자 정의와 기대 결과를 독립 검토한다. 1인 프로젝트이므로 v0.1 DoD에 "외부 검토자 1인의 검토 기록"을 넣고, v0.4에 독립 작성자 2인의 일치도를 측정한다(목표 κ ≥ 0.8, PABAK과 함께 보고).
+- [rev4] **정답 독립성의 한계**: 기준 차트, 연산자, 참조 평가기, 그 테스트를 한 사람이 만들었으므로 `lint-specs`의 일치(레이블 = 참조 평가기)는 독립 근거가 아니다. 런타임 첫 실행에서 PSA 레이블을 붙인 네임스페이스에 `kubectl apply --dry-run=server`를 실행해 PSA의 실제 판정과 레이블을 케이스마다 대조하는 단계를 넣는다(PSA를 차등 오라클로 사용). upstream `k8s.io/pod-security-admission` 라이브러리를 직접 호출하는 Go 차등 테스트는 v0.4 후보로 둔다.
 
 ### 5.5 NetworkPolicy 정답: 연결성 행렬
 
@@ -272,7 +274,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 - **도구 매핑표**: map_k(c) = 도구 k의 규칙 중 통제 c에 대응하는 규칙 집합(`specs/tools/<tool>.yaml`, 문서 링크 포함, 다대다 허용). scope(k) = {c : map_k(c) ≠ ∅}.
 - **정적 판정**: s_k(t, c) = flag ⇔ map_k(c)의 규칙 중 하나라도 t에서 발화. c ∉ scope(k)이면 s_k(t, c) = unsupported.
 - **매핑 밖 발화**: 어떤 통제에도 대응하지 않는 규칙(리소스 제한 등)의 발화는 채점에서 빼고 "범위 밖 발화"로 따로 집계한다.
-- **기준선 잡음**: 각 도구를 기준 차트 b에 먼저 실행해 발화한 규칙 집합 Noise_k(b)를 기록한다. 기준 차트에서 이미 발화한 통제 대응 규칙은 기준 차트 결함 신호이므로 기준 차트를 고친다(§5.1). 고칠 수 없는 경우(도구가 PSS와 다른 기준을 씀) 그 (k, c) 쌍을 "기준 불일치"로 표시하고 해당 쌍의 FP 계산에서 제외한다.
+- **기준선 잡음**: 각 도구를 기준 차트 b에 먼저 실행해 발화한 규칙 집합 Noise_k(b)를 기록한다. 기준 차트에서 이미 발화한 통제 대응 규칙은 기준 차트 결함 신호이므로 기준 차트를 고친다(§5.1). [rev4] 고칠 수 없는 경우(도구가 PSS와 다른 기준을 씀) 그 (k, c) 쌍을 **도구 명세(`specs/tools/<tool>.yaml`)에 근거와 함께 "기준 불일치"로 선언한 경우에만** 채점(TP/FP/FN 모두)에서 제외하고, 실효 커버리지(scope에서 선언된 불일치를 뺀 비율)를 함께 보고한다. 선언 없이 기준 케이스에서 발화한 통제는 자동으로 제외하지 않는다. 그 FP는 그대로 세고 보고서 상단에 "기준선 잡음" 경고로 표시한다. 자동 제외는 오탐이 많은 도구일수록 채점 대상을 줄여 유리하게 만들기 때문이다(rev3 구현을 검토에서 고침).
 - **런타임 관찰**: r_e(t) ∈ {deny, deferred-deny, allow, invalid, error}. deny/deferred-deny는 **거부 원인** reason(t) ∈ {psa, kyverno, gatekeeper, other-admission}을 함께 기록한다(§7.4). invalid는 API 객체 검증 거부(유효성 게이트를 통과한 케이스에서는 원칙적으로 나오지 않아야 하며, 나오면 조정 대상).
 
 모든 비율 지표는 **분모가 0이면 N/A**로 보고하고 평균에 넣지 않는다.
@@ -291,6 +293,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
   P_k = TP_k / (TP_k + FP_k),  R_k = TP_k / (TP_k + FN_k),  F1_k = 2·P_k·R_k / (P_k + R_k)
 
 - **End-to-end Recall**: scope 밖 통제까지 분모에 넣은 재현율 R_k^all = TP_k / |{(t,c) : y(t,c)=violate}|.
+- [rev4] **목표 통제 분해(주 지표)**: 쌍 집합을 (a) **목표 쌍** {(t, c) : c = c_target(t), 위반·표기 변이·음성 대조 연산자}과 (b) **비목표 쌍**(나머지. 대부분 기준 차트에서 물려받은 위반)으로 나눠 따로 P/R/F1을 보고한다. 목표 쌍의 FP는 음성 대조군에서 나온다. v0.1 실측에서 전체 쌍 위반의 약 75%가 `baseline-base-*`의 Restricted 통제 4개(설정이 없는 Pod)에서 나왔으므로, 전체 쌍 F1만으로는 변이 탐지 능력을 말할 수 없다. 보고서와 README는 목표 쌍 지표를 먼저 싣는다.
 - **프로파일 단위 판정**: ŝ_k(t, p) = 1 ⇔ ∃c ∈ C_p ∩ scope(k) : s_k(t,c)=flag. RQ3 비교에 쓴다.
 - **Path Robustness**: 같은 위반의 경로·리소스 변형 그룹 g에 대해 Rob_k = |{g : ∀t∈g, s_k(t, c_target)=flag}| / |G|.
 - **표기 변이 정확도**: §5.2 표기 변이에서 PSA 정의대로 위반을 flag한 비율.
@@ -335,6 +338,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 
 - **분석 단위**: 같은 기준 차트에서 나온 케이스는 독립이 아니다. 클러스터 = 기준 차트 b(영역당 3–5개), 그 안의 하위 클러스터 = 변이 그룹(같은 연산자의 경로·리소스 변형 묶음).
 - **신뢰구간**: 기준 차트 → 변이 그룹 순 **2단 클러스터 부트스트랩** 95% CI(10,000회, 시드 고정). 클러스터 수가 적어 부트스트랩이 불안정한 경우(기준 차트 < 5)는 변이 그룹 단위 부트스트랩을 주로 쓰고 그 한계를 명시한다.
+  - [rev4] v0.1은 기준 차트가 4개라 위 규칙에 따라 **변이 그룹 단위 부트스트랩을 주 CI**로 쓰고(보고서 "CI"), 2단 클러스터 부트스트랩은 클러스터 수와 함께 보조로만 `score.json`에 둔다(rev3 구현은 2단을 주 CI로 냈다). 프로파일 층화는 하지 않는다. 클러스터 4개 2단 부트스트랩의 포함 확률은 시뮬레이션하지 않았다 ⚠️.
 - **도구 간 비교**: 변이 그룹 단위 **쌍체 순열 검정**(그룹 안의 두 도구 판정을 함께 교환). 보조로 클러스터 보정 McNemar(Obuchowski 방식; Obuchowski, "On the comparison of correlated proportions for clustered data", *Statistics in Medicine* 17(13):1495–1507, 1998, DOI 10.1002/(SICI)1097-0258(19980715)17:13<1495::AID-SIM863>3.0.CO;2-I — 서지 ✅ Crossref, 본문 미대조 ⚠️)를 보고한다.
 - **다중 비교**: §7.6 사전 지정 비교에 Holm 보정.
 - **사전 표본 계산(근사)**: 쌍체 이진 판정에서 재현율 차이 δ를 검출하는 데 필요한 독립 단위 수는 대략 n ≈ (z_{1−α/2} + z_{1−β})² · p_d / δ² (p_d = 두 도구 판정이 다른 비율)이다(McNemar 근사. 출처 후보: Connor, "Sample Size for Testing Differences in Proportions for the Paired-Sample Design", *Biometrics* 43(1):207, 1987, DOI 10.2307/2531961 — 서지 ✅ Crossref. 이 근사식이 원문 식과 같은지는 ⚠️ 본문 미대조. 다음 확인: v0.1 파일럿 후 표본 재계산 시 원문 식으로 다시 계산). α=0.05, 검정력 0.8, δ=0.1, p_d=0.15로 두면 n ≈ 7.84 × 0.15 / 0.01 ≈ 118. 변이 그룹 안의 상관을 설계 효과 DEFF = 1 + (m−1)ρ (그룹당 케이스 m, 그룹 내 상관 ρ)로 반영하면 m=6, ρ=0.5일 때 DEFF=3.5. 따라서 위반 케이스 약 **410개(≈ 118 × 3.5)**, 변이 그룹 약 70개가 필요하다. v0.1 계획 규모(§7.5)는 이를 넘는다. p_d와 ρ는 v0.1 파일럿(기준 차트 1개)에서 추정해 다시 계산하고 그 결과를 문서에 고정한다.
@@ -400,6 +404,7 @@ score: §6 지표
 | CronJob | 위와 같음 | `kubectl create job --from=cronjob/<name>`으로 즉시 Job을 만든 뒤 Job 규칙 적용 | 위와 같음 | 120초 |
 
 - **거부 원인 분류**: PSA는 `Forbidden` 상태와 메시지 형식 `pods "<name>" is forbidden: violates PodSecurity "<level>:<version>": <통제별 상세>`로 구분한다 ✅(v1.37.3 `pod-security-admission/admission/admission.go`의 `"violates PodSecurity %q: %s"`, `response.go`의 `apierrors.NewForbidden`; 상세 부분 문구는 통제별 검사 함수가 만든다), Kyverno·Gatekeeper는 메시지에 포함된 웹훅/정책 이름, API 검증은 `Invalid value`/`Forbidden` 필드 오류로 구분한다. 분류 규칙은 `specs/envs/deny-reasons.yaml`에 두고, 분류되지 않은 메시지는 other로 남겨 사람이 검토한다.
+- [rev4] **deny와 error의 구분**: deny/deferred-deny는 거부 원인이 어드미션(psa, kyverno, gatekeeper, other-admission)일 때만 준다. API 검증 오류는 invalid, 그 밖의 실패(API 서버 연결 거부, 종료 중인 네임스페이스, kubectl 시간 초과, `--from=cronjob/w` 대상 없음, ResourceQuota 등)는 error로 기록해 집행 지표의 분모에서 뺀다. FailedCreate 이벤트는 이유가 정확히 `FailedCreate`인 것만 본다(`FailedCreatePodSandBox` 같은 kubelet 이유 제외). 케이스 실행 중 예외도 error로 기록하고 실행 전체는 계속한다.
 - 대기 상한 안에 어느 조건도 만족하지 않으면 error다.
 - [rev3] **v0.1 구현**: 케이스마다 네임스페이스가 따로 있으므로, ownerReferences 체인 대신 네임스페이스 안의 Warning `FailedCreate*` 이벤트와 Pod 수를 2초 간격으로 조회(polling)해 판정한다(`runtime/observe.py`). watch 수집은 아직 없다. 대기 상한(Pod 60초, 그 밖 120초)은 `specs/envs/psa.yaml`에 둔다. 런타임 단계는 실제 클러스터에서 아직 실행하지 않았다(§15.4).
 
@@ -424,7 +429,7 @@ v0.1 PSS 계획(수치는 계획값이며 v0.1 파일럿에서 실측해 갱신�
 | 클러스터 생성 | 환경 4개 × ⚠️ 가정 2분 | 약 8분 |
 
 - v0.2 NetworkPolicy: 정책 케이스 약 40개 × CNI 4 × 반복 5(CNI 프로그래밍 지연 때문) × 케이스당 ⚠️ 가정 60초(Pod 9개, 셀 약 144개) / 병렬 4 → 약 13시간. 줄이는 방법: 반복 5는 kindnet만, 나머지 CNI는 3회.
-- **CI 축소 매트릭스**: PSS 연산자 10개 × {Pod, Deployment} × `restricted-base` 1개 + 음성 대조군 5개 = 25 케이스, PSA restricted-enforce 1환경, 반복 1회, 정적 도구 2개(kubeconform, Kyverno CLI). NetworkPolicy 5 케이스 × kindnet 1회. 목표 20분 이내.
+- **CI 축소 매트릭스**: PSS 연산자 10개 × {Pod, Deployment} × `restricted-base` 1개 + 음성 대조군 5개 = 25 케이스, PSA restricted-enforce 1환경, 반복 1회, 정적 도구 2개(kubeconform, Kyverno CLI). NetworkPolicy 5 케이스 × kindnet 1회. 목표 20분 이내. [rev4] v0.1 구현(`experiments/ci-mini.yaml`)은 위반 연산자 10개 + 음성 대조 연산자 5개를 {Pod, Deployment}에 모두 적용하고 기준 케이스 2개를 더해 32 케이스이며, 정적 도구는 kubeconform·Kyverno CLI에 sanity용 `ref-pss`를 더한 3개다(`ref-pss`는 프로세스 안에서 돌아 비용이 없다). 이 구성을 CI 축소 매트릭스의 정의로 한다.
 - 하드웨어 기준(가정): 8코어, 메모리 16GB 이상. v0.1에서 실측해 기록한다.
 - LLM 호출은 v0.1–v0.5 설계에 없다. 아래 비용 추정은 v0.6–v0.9에서 LLM 기반 도구를 평가 대상에 넣을지 결정할 때(§11.2, §12) 쓸 참고값이다.
 
@@ -640,7 +645,7 @@ k8s-baseline-tests/
 - [rev3] **구현 현황(2026-11-29)**:
   - 구현: `specs/controls.yaml`(19개), 기준 픽스처 4개(프로파일 2 × 형태 2), 변이 연산자 39개(위반 23, 표기 변이 2, 음성 대조 14), 리소스 6종, 케이스 1,104개(음성 대조 33%), 케이스 JSON Schema, 오프라인 유효성 사전 검사, 정적 실행기 4개(kubeconform, kube-score, Kyverno CLI `pod-security-vpol`, 참조 평가기 `ref-pss`[sanity]) + 매핑표 + 기준선 잡음 자동 제외, §6.1 지표와 2단 클러스터 부트스트랩, §6.2–§6.3 지표 코드, 안전장치, kind 실행기·유효성 게이트(opt-in), 실행 매니페스트, 결정론 테스트, CI(오프라인 테스트 + 고정 도구 실행 + 수동 실행 kind 작업).
   - 정답 커밋(`specs/`, `fixtures/`)이 참조 평가기 커밋보다 먼저다(커밋 순서로 기록).
-  - 미구현·미완: 실제 클러스터 런타임 실행과 유효성 게이트 실행(개발 호스트에 Docker 데몬 없음), 파일럿 기반 p_d·ρ·케이스당 시간 측정, Conftest 참조 Rego(파이썬 평가기로 대체, §15.1), 도구 "전체 규칙 활성" 설정, 도구 간 순열 검정의 보고서 연결, ct·helm-unittest 시험(Helm 렌더링을 쓰지 않으므로 해당 없음, §15.1), 사용자 네임스페이스 Pod 실행 시험, NSA/CISA PDF 대조, 체계적 문헌 조사, 외부 검토자 검토 기록.
+  - 미구현·미완: 실제 클러스터 런타임 실행과 유효성 게이트 실행(개발 호스트에 Docker 데몬 없음), 파일럿 기반 p_d·ρ·케이스당 시간 측정, Conftest 참조 Rego(파이썬 평가기로 대체, §15.1), 도구 "전체 규칙 활성" 설정, 도구 간 순열 검정·Holm 보정의 보고서 연결, Obuchowski 클러스터 보정 McNemar(§6.6, 미구현), PSA 차등 대조(§5.4 [rev4]), 실제 kind 출력 픽스처(stderr·이벤트 JSON) 기반 판정 테스트, ct·helm-unittest 시험(Helm 렌더링을 쓰지 않으므로 해당 없음, §15.1), 사용자 네임스페이스 Pod 실행 시험, NSA/CISA PDF 대조, 체계적 문헌 조사, 외부 검토자 검토 기록.
   - 따라서 v0.1 DoD("`kbt run experiments/v0.1-pss.yaml` 한 번으로 … D·BS·EG·PA·NA·κ·PABAK 표")는 **정적 부분만 충족**한다.
 - **DoD**: `kbt run experiments/v0.1-pss.yaml` 한 번으로 정적 도구별 F1과 프로파일 일치 조건의 D·BS·EG·PA·NA·κ·PABAK 표가 나온다. 같은 커밋에서 다시 실행하면 정적 수치는 동일하고 런타임 수치는 Flakiness 범위 안에서 동일하다. 외부 검토자 1인의 케이스 검토 기록이 있다.
 
@@ -779,7 +784,7 @@ k8s-baseline-tests/
 | 참조 정적 기준선은 Conftest Rego | 파이썬 참조 평가기 `ref-pss`(`src/k8s_baseline_tests/pss.py`) | 레이블 교차 검사(`kbt lint-specs`)에 같은 평가기를 쓰려면 프로세스 안에서 도는 구현이 필요했다. sanity 전용이라는 위치는 같다 | 독립 작성자가 생기면 Rego 판을 따로 둔다 |
 | 이벤트 watch + ownerReferences 추적 | 네임스페이스 단위 polling(§7.4 [rev3]) | 케이스별 네임스페이스라 소유 체인 추적이 같은 결과를 준다고 판단. 실측 전이다 | 런타임 첫 실행 |
 | Kubernetes Python 클라이언트 | 고정 버전 `kubectl` subprocess | PSS 단계에 SAR이 필요 없다(§10 [rev3]) | v0.3 |
-| 기준선 잡음은 사람이 기준 차트를 고친 뒤 남는 것만 "기준 불일치" | 미변이 기준 케이스에서 comply 통제에 발화하면 자동으로 해당 (도구, 통제) 쌍을 채점에서 빼고 보고서에 적는다. 도구 명세에 선언한 불일치(kube-score `runAsUser`)도 같이 뺀다 | 기준 픽스처는 이미 PSS 준수로 고정돼 있어 남는 발화는 도구 기준 차이다 | — |
+| 기준선 잡음은 사람이 기준 차트를 고친 뒤 남는 것만 "기준 불일치" | [rev4] 도구 명세에 근거와 함께 선언한 불일치(kube-score `runAsUser`)만 채점에서 빼고 실효 커버리지에 반영한다. 선언 없는 기준선 잡음은 FP로 남기고 경고한다(§6 [rev4]). rev3의 자동 제외는 오탐을 숨겨 폐기했다 | 독립 검토 M-7 | — |
 | 정적 도구 4개에 Conftest 포함 | kubeconform, kube-score, Kyverno CLI, `ref-pss` | 위 Conftest 대체 | — |
 
 ### 15.2 디렉터리 구조 (v0.1 실제)
@@ -790,8 +795,8 @@ k8s-baseline-tests/
 
 `experiments/v0.1-pss.yaml`, 1,104 케이스 × 19 통제(2026-11-29):
 
-- Kyverno CLI + `pod-security-vpol`: 커버리지 19/19, P=1.000, R=0.991, F1=0.995(95% CI [0.986, 0.999]). FN 24건은 모두 hostNetwork 케이스의 hostPorts다(§5.2 [rev3] 기본값 처리). 표기 변이(`drop: ["all"]`, `add: ["net_raw"]`)는 모두 위반으로 판정했고, 사용자 네임스페이스 완화도 PSA와 같게 처리했다.
-- kube-score v1.20.0 기본 검사: PSS 대응 규칙은 `container-security-context-privileged`(privileged)와 `container-security-context-user-group-id`(runAsUser, UID/GID ≥ 10000 요구라 기준 불일치로 제외)뿐이다. 채점된 통제는 privileged 하나(재현율 1.000), e2e 재현율 0.014.
+- Kyverno CLI + `pod-security-vpol`: 커버리지 19/19. [rev4] 목표 통제 쌍 TP 714, FP 0, FN 0(재현율·F1 1.000). 전체 쌍 P=1.000, R=0.991, F1=0.995(95% CI [0.990, 0.999], 변이 그룹 부트스트랩. rev3에 적은 [0.986, 0.999]는 2단 부트스트랩 값으로 이제 보조). FN 24건은 모두 비목표 쌍인 hostNetwork 케이스의 hostPorts다(§5.2 [rev3] 기본값 처리). 이 쌍(`effective_only`)을 뺀 제출 매니페스트 기준 재현율은 1.000이다. 표기 변이(`drop: ["all"]`, `add: ["net_raw"]`)는 모두 위반으로 판정했고, 사용자 네임스페이스 완화도 PSA와 같게 처리했다.
+- kube-score v1.20.0 기본 검사: PSS 대응 규칙은 `container-security-context-privileged`(privileged)와 `container-security-context-user-group-id`(runAsUser, UID/GID ≥ 10000 요구라 기준 불일치로 제외)뿐이다. 채점된 통제는 privileged 하나(재현율 1.000), e2e 재현율 0.014, 실효 커버리지 1/19.
 - kubeconform: PSS 통제와 대응하는 규칙이 없다(영 기준선). 1,104개 모두 스키마 유효.
 - 이 수치는 H1의 정적 쪽 절반이다. 정적–런타임 차이(RQ3)는 런타임 실측 뒤에만 말할 수 있다.
 
@@ -801,3 +806,25 @@ k8s-baseline-tests/
 - 사용자 네임스페이스 Pod 실행(§5.2): 런타임 단계와 함께 확인.
 - agnhost 하위 명령(`serve-hostname`, `dns-suffix`, `pause`)이 기준 픽스처에서 정상 실행되는지: 런타임 단계와 함께 확인(어드미션 판정에는 영향 없음).
 - 나머지는 §12 v0.1 [rev3] 미구현 목록과 §13의 ⚠️ 항목.
+
+### 15.5 v0.1 구현 독립 검토 반영 [rev4]
+
+검토 결과 major 9건·minor 11건 가운데 코드로 고친 항목과 위치:
+
+| 지적 | 변경 | 위치 |
+|---|---|---|
+| 어드미션 외 실패가 deny로 집계됨 | 어드미션 원인만 deny, 그 밖은 error(§7.4 [rev4]) | `runtime/observe.py` |
+| 환경 간 네임스페이스 이름 충돌 | 환경 이름 해시를 넣은 이름, 종료 중 네임스페이스 대기 | `runtime/runner.py` `runtime_namespace`, `wait_namespace_absent` |
+| 예외 하나가 실행 전체 중단, 결과 유실 | 케이스 단위 예외 → error, JSONL 즉시 기록, `--resume` | `runtime/runner.py` |
+| 유효성 게이트가 채택·채점에 쓰이지 않음 | `run --runtime`이 게이트 먼저 실행, 통과 케이스만 런타임, 실패 케이스는 분모 제외, Invalid Rate는 게이트 통과 케이스만 분모(게이트 없으면 N/A) | `pipeline.py`, `scoring/runtime.py`, `cli.py` |
+| 물려받은 위반이 지표를 좌우 | 목표 통제 지표(주)와 비목표 쌍 분리(§6.1 [rev4]) | `scoring/static.py`, `report.py` |
+| 기준선 잡음 자동 제외가 오탐을 숨김 | 선언된 불일치만 제외, 잡음은 경고와 함께 FP 유지, 실효 커버리지 | `scoring/static.py` |
+| 기준 차트 4개로 2단 부트스트랩을 주 CI로 사용 | 변이 그룹 부트스트랩을 주 CI로(§6.6 [rev4]) | `scoring/static.py` |
+| 반복 1회에서 Flakiness 0 | 반복된 케이스가 없으면 N/A, 10% 표본 반복 구현(§7.5) | `scoring/runtime.py`, `runtime/runner.py` `plan_jobs` |
+| 시간 상한 시 뒤쪽 환경이 체계적으로 빠짐 | 시드 고정 무작위 작업 순서, 환경별 완료율 보고 | `runtime/runner.py`, `report.py` |
+| Kyverno `error`를 위반으로 셈 | s = error, 채점 제외, eval_errors로 집계 | `static/tools.py` |
+| hostNetwork hostPorts가 도구 FN으로 섞임 | `effective_only` 표시, 제출 매니페스트 기준 지표(§5.3 [rev4]) | `specs/operators/pss.yaml`, `cases.py`, `scoring/static.py` |
+| `--out`의 이전 결과가 섞임 | 실행 전 kbt가 쓰는 경로만 삭제 | `pipeline.py` `clear_outputs` |
+| `FailedCreate` 접두사 일치 | 이유 정확 일치 | `runtime/observe.py` |
+
+회귀 테스트는 `tests/test_review_regressions.py`에 있다(검토 대상 커밋에서 25개 중 24개 실패, 수정 후 전부 통과). 런타임 코드는 모의 kubectl로만 검증했고, 실제 kind 출력으로 판정 규칙을 검증하는 일(검토 M-9)은 Docker가 있는 환경에서 런타임을 처음 실행할 때 한다. 그 전에는 런타임 결과를 공개하지 않는다.
