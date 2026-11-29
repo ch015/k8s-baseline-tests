@@ -24,6 +24,7 @@ from ..util import KbtError, load_yaml
 from ..workloads import pod_parts
 
 Hit = tuple[str, str, str]  # (namespace, kind, rule_id)
+ERROR_SUFFIX = "#error"
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ class ToolSpec:
     version_args: tuple[str, ...]
     args: tuple[str, ...]
     mapping: dict[str, list[str]] | str
-    declared_mismatch: tuple[tuple[str, str], ...]
+    declared_mismatch: tuple[tuple[str, str, str], ...]  # (rule, control, why)
 
     def controls_for(self, rule: str, all_controls: tuple[str, ...]) -> list[str]:
         if self.mapping == "identity":
@@ -54,7 +55,8 @@ def load_tool(root: Path, tool_id: str) -> ToolSpec:
     if not path.is_file():
         raise KbtError(f"unknown tool {tool_id} ({path} missing)")
     d = load_yaml(path)
-    mm = tuple((m["rule"], m["control"]) for m in d.get("declared_criteria_mismatch") or [])
+    mm = tuple((m["rule"], m["control"], m.get("why", "declared in specs/tools"))
+               for m in d.get("declared_criteria_mismatch") or [])
     return ToolSpec(d["id"], d["kind"], d["role"], str(d["version"]), d.get("binary"),
                     tuple(d.get("version_args") or ()), tuple(d.get("args") or ()),
                     d["mapping"] if d["mapping"] == "identity" else dict(d.get("mapping") or {}), mm)
@@ -115,8 +117,11 @@ def parse_kyverno(out: str) -> list[Hit]:
     for r in data.get("results") or []:
         if r.get("result") not in ("fail", "error"):
             continue
+        # An evaluation error is not a violation verdict; it is tagged and later
+        # marked "error" (not scored) for the policy's controls.
+        rule = r["policy"] + (ERROR_SUFFIX if r.get("result") == "error" else "")
         for res in r.get("resources") or []:
-            hits.append((res.get("namespace", ""), res.get("kind", ""), r["policy"]))
+            hits.append((res.get("namespace", ""), res.get("kind", ""), rule))
     return hits
 
 
@@ -239,7 +244,8 @@ def normalize(spec: ToolSpec, hits: list[Hit], cases: list[Case], all_controls: 
               ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, int]]]:
     """Return (s_k(t, c) per case, out-of-mapping fire counts per case).
 
-    s_k(t, c) is "flag", "pass" or "unsupported" (c outside scope(k)).
+    s_k(t, c) is "flag", "pass", "unsupported" (c outside scope(k)) or "error"
+    (the tool failed to evaluate; not scored, counted separately).
     """
     by_ns = {c.record["namespace"]: c for c in cases}
     scope = spec.scope(all_controls)
@@ -251,6 +257,11 @@ def normalize(spec: ToolSpec, hits: list[Hit], cases: list[Case], all_controls: 
         case = by_ns.get(ns)
         if case is None:
             continue  # objects created by the tool itself, never expected here
+        if rule.endswith(ERROR_SUFFIX):
+            for ctl in spec.controls_for(rule[: -len(ERROR_SUFFIX)], all_controls):
+                if s[case.id][ctl] != "flag":
+                    s[case.id][ctl] = "error"
+            continue
         mapped = spec.controls_for(rule, all_controls)
         if not mapped:
             extra[case.id][rule] = extra[case.id].get(rule, 0) + 1
