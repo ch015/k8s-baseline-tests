@@ -45,8 +45,15 @@ class _Dumper(yaml.SafeDumper):
         return True
 
 
+# Strings that YAML 1.1 readers (go-yaml v2, used by kubectl's sigs.k8s.io/yaml and
+# by kube-score) resolve to booleans. PyYAML's resolver leaves y/n as strings, so
+# it would write them unquoted and a Go reader would get a bool.
+_YAML11_BOOL = frozenset({"y", "n", "yes", "no", "on", "off", "true", "false"})
+
+
 def _str_presenter(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
-    return dumper.represent_scalar("tag:yaml.org,2002:str", data)
+    style = "'" if data.lower() in _YAML11_BOOL else None
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style=style)
 
 
 _Dumper.add_representer(str, _str_presenter)
