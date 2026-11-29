@@ -52,12 +52,16 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     root = _root(args)
     obs = Path(args.observations) if args.observations else None
+    gate = Path(args.gate) if args.gate else None
     res = pipeline.run_experiment(root, Path(args.experiment), Path(args.out), runtime=args.runtime,
-                                  observations_file=obs)
+                                  observations_file=obs, gate_file=gate, resume=args.resume)
     for tid, m in res["static"].items():
         if m.get("status") == "ok":
-            print(f"{tid:18s} P={_f(m['precision'])} R={_f(m['recall'])} F1={_f(m['f1'])} "
-                  f"coverage={_f(m['control_coverage'])}")
+            print(f"{tid:18s} target R={_f(m['target']['recall'])} F1={_f(m['target']['f1'])} | "
+                  f"all pairs P={_f(m['precision'])} R={_f(m['recall'])} F1={_f(m['f1'])} | "
+                  f"coverage={_f(m['control_coverage'])} (effective {_f(m['effective_coverage'])})")
+            for w in m.get("warnings") or []:
+                print(f"{'':18s} WARNING {w}")
         else:
             print(f"{tid:18s} {m['status']}: {m.get('why')}")
     print(f"runtime: {res.get('runtime_status')}")
@@ -122,6 +126,10 @@ def cmd_gate(args: argparse.Namespace) -> int:
     cs = cases.read_cases(out)
     res = runner.run_gate(root, cs, cluster=args.cluster, workers=args.workers)
     write_text(out / "gate.jsonl", "".join(json.dumps(r, sort_keys=True) + "\n" for r in res))
+    status = {r["case"]: r["dry_run_server"] for r in res}
+    for c in cs:
+        c.record["validity"]["dry_run_server"] = status.get(c.id, "unverified")
+    cases.write_cases(out, cs)
     fails = [r for r in res if r["dry_run_server"] != "pass"]
     print(f"gate: {len(res) - len(fails)} pass, {len(fails)} not pass -> {out / 'gate.jsonl'}")
     return 1 if fails else 0
@@ -136,10 +144,16 @@ def cmd_runtime(args: argparse.Namespace) -> int:
     exp = load_yaml(Path(args.experiment))
     rcfg = exp.get("runtime") or {}
     cs = cases.read_cases(out)
-    obs, meta = runner.run_runtime(root, cs, list(rcfg.get("envs") or []), cluster=args.cluster,
-                                   repeats=int(rcfg.get("repeats", 1)), workers=int(rcfg.get("workers", 4)),
-                                   max_minutes=float(rcfg.get("max_minutes", 30)))
-    write_text(out / "runtime" / "observations.jsonl", "".join(json.dumps(o, sort_keys=True) + "\n" for o in obs))
+    passed = [c for c in cs if c.record["validity"]["dry_run_server"] == "pass"]
+    if not passed:
+        print("error: no gate-passed cases in --out; run `kbt gate --out ...` first (DESIGN §5.2)", file=sys.stderr)
+        return 1
+    _obs, meta = runner.run_runtime(
+        root, passed, list(rcfg.get("envs") or []), cluster=args.cluster, repeats=int(rcfg.get("repeats", 1)),
+        extra_repeats=int(rcfg.get("extra_repeats", 0)), extra_sample=float(rcfg.get("extra_sample", 0.0)),
+        seed=int(exp.get("seed", 0)), workers=int(rcfg.get("workers", 4)),
+        max_minutes=float(rcfg.get("max_minutes", 30)), out_file=out / "runtime" / "observations.jsonl",
+        resume=args.resume)
     print(dump_json(meta), end="")
     return 0
 
@@ -163,6 +177,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", required=True)
     s.add_argument("--runtime", action="store_true", help="also run the opt-in kind stage (needs Docker)")
     s.add_argument("--observations", help="score with recorded runtime observations (JSONL) instead of running")
+    s.add_argument("--gate", help="with --observations: recorded validity-gate results (gate.jsonl)")
+    s.add_argument("--resume", action="store_true",
+                   help="with --runtime: keep gate.jsonl and observations.jsonl in --out and skip finished jobs")
     s.set_defaults(func=cmd_run)
 
     s = sub.add_parser("report", help="re-render report.md from score.json")
@@ -188,6 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             s.add_argument("experiment")
             s.add_argument("--out", required=True)
+            s.add_argument("--resume", action="store_true", help="skip jobs already in runtime/observations.jsonl")
             s.set_defaults(func=cmd_runtime)
     return p
 

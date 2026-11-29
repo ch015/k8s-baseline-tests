@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,16 +81,40 @@ def read_observations(path: Path) -> list[dict[str, Any]]:
     return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
 
+def apply_gate(recs: list[dict[str, Any]], gate: list[dict[str, Any]] | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Copy records with validity.dry_run_server from gate results (DESIGN §5.2).
+
+    Returns (records, summary). Without gate results every case stays "unverified".
+    """
+    if gate is None:
+        return recs, {"status": "not run", "pass": 0, "fail": [], "error": []}
+    status = {g["case"]: g["dry_run_server"] for g in gate}
+    out = []
+    for r in recs:
+        r2 = dict(r)
+        r2["validity"] = {**r["validity"], "dry_run_server": status.get(r["id"], "unverified")}
+        out.append(r2)
+    summary = {
+        "status": "ran",
+        "pass": sum(1 for r in out if r["validity"]["dry_run_server"] == "pass"),
+        "fail": sorted(r["id"] for r in out if r["validity"]["dry_run_server"] == "fail"),
+        "error": sorted(r["id"] for r in out if r["validity"]["dry_run_server"] == "error"),
+        "unverified": sum(1 for r in out if r["validity"]["dry_run_server"] == "unverified"),
+    }
+    return out, summary
+
+
 def score(root: Path, exp: dict[str, Any], out: Path, static_status: dict[str, Any],
-          observations: list[dict[str, Any]] | None) -> dict[str, Any]:
+          observations: list[dict[str, Any]] | None, gate: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     controls = load_controls(root)
     cs = cases_mod.read_cases(out)
-    recs = [c.record for c in cs]
+    recs, gate_summary = apply_gate([c.record for c in cs], gate)
     envs = load_yaml(root / "specs" / "envs" / "psa.yaml")["envs"]
     res: dict[str, Any] = {
         "experiment": exp["name"],
         "policy_version": controls.policy_version,
         "cases": cases_mod.check_cases(root, cs),
+        "gate": gate_summary,
         "static": {},
         "runtime": None,
         "gap": None,
@@ -101,7 +126,7 @@ def score(root: Path, exp: dict[str, Any], out: Path, static_status: dict[str, A
             continue
         spec = tools.load_tool(root, tid)
         data = json.loads((out / "static" / f"{tid}.json").read_text(encoding="utf-8"))
-        declared = {c for _r, c in spec.declared_mismatch}
+        declared = {c: why for _r, c, why in spec.declared_mismatch}
         scope = spec.scope(controls.all)
         m = st_score.score_tool(controls, recs, data["s"], data["out_of_mapping"], scope, declared,
                                 n_boot=int(exp["bootstrap"]), seed=int(exp["seed"]))
@@ -110,10 +135,26 @@ def score(root: Path, exp: dict[str, Any], out: Path, static_status: dict[str, A
         res["static"][tid] = m
         shats[tid] = st_score.profile_flags(controls, data["s"], m["criteria_mismatch"])
     if observations:
+        # Gate-failed (or gate-errored) cases are not test cases: they leave every runtime denominator.
+        runtime_recs = [r for r in recs if r["validity"]["dry_run_server"] not in ("fail", "error")]
         r = rt_score.majority(observations)
-        res["runtime"] = rt_score.score_runtime(recs, envs, r)
-        res["gap"] = {tid: rt_score.score_gap(recs, envs, r, sh) for tid, sh in sorted(shats.items())}
+        res["runtime"] = rt_score.score_runtime(runtime_recs, envs, r)
+        res["gap"] = {tid: rt_score.score_gap(runtime_recs, envs, r, sh) for tid, sh in sorted(shats.items())}
     return res
+
+
+MANAGED_OUTPUTS = ("cases", "manifests", "static", "runtime", "cases.jsonl", "gate.jsonl", "score.json",
+                   "report.md", "manifest.json")
+
+
+def clear_outputs(out: Path) -> None:
+    """Remove files a previous run left in --out (only the paths kbt writes)."""
+    for name in MANAGED_OUTPUTS:
+        p = out / name
+        if p.is_dir():
+            shutil.rmtree(p)
+        elif p.exists():
+            p.unlink()
 
 
 def git_commit(root: Path) -> str | None:
@@ -149,31 +190,66 @@ def write_manifest(root: Path, exp_path: Path, out: Path, started: str, static_s
 
 
 def run_experiment(root: Path, exp_path: Path, out: Path, *, runtime: bool = False,
-                   observations_file: Path | None = None) -> dict[str, Any]:
+                   observations_file: Path | None = None, gate_file: Path | None = None,
+                   resume: bool = False) -> dict[str, Any]:
+    """Run one experiment.
+
+    runtime=True runs the opt-in kind stage: validity gate first (gate.jsonl, failed
+    cases are dropped), then the PSA runs. resume=True keeps an existing gate.jsonl
+    and runtime/observations.jsonl and skips work already recorded there.
+    """
     from .report import render  # local import keeps report optional for library users
 
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     exp = load_experiment(exp_path)
     out.mkdir(parents=True, exist_ok=True)
+    keep = {}
+    if resume:
+        for name in ("gate.jsonl", "runtime/observations.jsonl"):
+            if (out / name).is_file():
+                keep[name] = (out / name).read_bytes()
+    clear_outputs(out)
+    for name, data in keep.items():
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        (out / name).write_bytes(data)
     cs, _summary = generate_into(root, exp, out)
     static_status = run_static(root, exp, cs, out)
     observations = None
+    gate = None
     runtime_meta: dict[str, Any] | None = {"status": "not run (opt-in: --runtime)"}
     if runtime:
         from .runtime import runner
 
         rcfg = exp.get("runtime") or {}
-        observations, runtime_meta = runner.run_runtime(
-            root, cs, list(rcfg.get("envs") or []), repeats=int(rcfg.get("repeats", 1)),
-            workers=int(rcfg.get("workers", 4)), max_minutes=float(rcfg.get("max_minutes", 30)))
+        gate_path = out / "gate.jsonl"
+        if resume and gate_path.is_file():
+            gate = read_observations(gate_path)
+        else:
+            gate = runner.run_gate(root, cs, workers=int(rcfg.get("workers", 4)))
+            write_text(gate_path, "".join(json.dumps(g, sort_keys=True) + "\n" for g in gate))
+        status = {g["case"]: g["dry_run_server"] for g in gate}
+        for c in cs:
+            c.record["validity"]["dry_run_server"] = status.get(c.id, "unverified")
+        cases_mod.write_cases(out, cs)
+        passed = [c for c in cs if c.record["validity"]["dry_run_server"] == "pass"]
+        obs_path = out / "runtime" / "observations.jsonl"
+        _new, runtime_meta = runner.run_runtime(
+            root, passed, list(rcfg.get("envs") or []), repeats=int(rcfg.get("repeats", 1)),
+            extra_repeats=int(rcfg.get("extra_repeats", 0)), extra_sample=float(rcfg.get("extra_sample", 0.0)),
+            seed=int(exp["seed"]), workers=int(rcfg.get("workers", 4)),
+            max_minutes=float(rcfg.get("max_minutes", 30)), out_file=obs_path, resume=resume)
         runtime_meta["status"] = "ran"
-        write_text(out / "runtime" / "observations.jsonl",
-                   "".join(json.dumps(o, sort_keys=True) + "\n" for o in observations))
+        observations = read_observations(obs_path) if obs_path.is_file() else _new
+        if not obs_path.is_file():  # runners that do not stream (tests) still leave a file
+            write_text(obs_path, "".join(json.dumps(o, sort_keys=True) + "\n" for o in observations))
     elif observations_file is not None:
         observations = read_observations(observations_file)
         runtime_meta = {"status": f"replayed from {observations_file}"}
-    result = score(root, exp, out, static_status, observations)
+        if gate_file is not None:
+            gate = read_observations(gate_file)
+    result = score(root, exp, out, static_status, observations, gate=gate)
     result["runtime_status"] = runtime_meta["status"] if runtime_meta else None
+    result["runtime_completion"] = (runtime_meta or {}).get("per_env")
     write_text(out / "score.json", dump_json(result))
     write_text(out / "report.md", render(result))
     write_manifest(root, exp_path, out, started, static_status, runtime_meta)

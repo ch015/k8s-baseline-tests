@@ -38,6 +38,12 @@ def majority(observations: list[dict[str, Any]]) -> dict[tuple[str, str], dict[s
 
 def score_runtime(cases: list[dict[str, Any]], envs: dict[str, Any], r: dict[tuple[str, str], dict[str, Any]]
                   ) -> dict[str, Any]:
+    """Runtime metrics over the given cases.
+
+    The caller passes only cases that passed the validity gate (DESIGN §5.2) when
+    gate results exist. Invalid Rate is defined only for gate-verified cases:
+    it is N/A when no case has validity.dry_run_server == "pass".
+    """
     by_id = {c["id"]: c for c in cases}
     out: dict[str, Any] = {}
     for env_name, env in envs.items():
@@ -45,7 +51,8 @@ def score_runtime(cases: list[dict[str, Any]], envs: dict[str, Any], r: dict[tup
         if not rows:
             continue
         p = env.get("enforce_profile")
-        res: dict[str, Any] = {"observed_cases": len(rows), "results": dict(Counter(v["result"] for _, v in rows))}
+        res: dict[str, Any] = {"observed_cases": len(rows),
+                               "results": dict(sorted(Counter(v["result"] for _, v in rows).items()))}
         if p:
             viol = [(c, v) for c, v in rows if c["profile_labels"][p] == "violate" and v["result"] not in ("invalid", "error")]
             res["enforcement_rate"] = ratio(sum(v["result"] in DENIED for _, v in viol), len(viol))
@@ -56,13 +63,16 @@ def score_runtime(cases: list[dict[str, Any]], envs: dict[str, Any], r: dict[tup
                      sum(1 for c, _ in denied if c["kind"] == k))
             for k in sorted({c["kind"] for c, _ in denied})
         }
-        res["invalid_rate"] = ratio(sum(v["result"] == "invalid" for _, v in rows), len(rows))
+        gated = [(c, v) for c, v in rows if (c.get("validity") or {}).get("dry_run_server") == "pass"]
+        res["invalid_rate"] = ratio(sum(v["result"] == "invalid" for _, v in gated), len(gated))
         res["expectation_accuracy"] = ratio(
             sum(v["result"] == c["expected_runtime"].get(env_name) for c, v in rows), len(rows))
         res["expectation_mismatches"] = sorted(
             c["id"] for c, v in rows if v["result"] != c["expected_runtime"].get(env_name))[:200]
         res["deny_reasons"] = dict(Counter(v["reason"] or "none" for _, v in denied))
-        res["flakiness"] = ratio(sum(v["flaky"] for _, v in rows), len(rows))
+        repeated = [(c, v) for c, v in rows if v["repeats"] > 1]
+        res["flakiness"] = ratio(sum(v["flaky"] for _, v in repeated), len(repeated))
+        res["repeated_cases"] = len(repeated)
         out[env_name] = res
     return out
 

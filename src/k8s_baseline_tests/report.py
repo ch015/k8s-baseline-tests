@@ -25,10 +25,29 @@ def render(res: dict[str, Any]) -> str:
     L.append(f"Profile violations: baseline {c['profile_violations']['baseline']}, "
              f"restricted {c['profile_violations']['restricted']}.")
     L.append("")
-    L.append("## Static accuracy (case x control, DESIGN §6.1)")
+    ok_tools = [(t, m) for t, m in res["static"].items() if m.get("status") == "ok"]
+    warn = [f"- `{t}`: {w}" for t, m in ok_tools for w in m.get("warnings") or []]
+    if warn:
+        L.append("> **Warnings**")
+        L.extend("> " + w for w in warn)
+        L.append("")
+    L.append("## Static accuracy: target controls (primary, DESIGN §6.1)")
     L.append("")
-    L.append("| tool | role | coverage | TP | FP | FN | precision | recall | F1 | F1 95% CI | e2e recall | path robustness | casing acc. |")
-    L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    L.append("Pairs (case, c) with c = the operator's target control; FP come from negative controls. "
+             "This isolates what each mutation tests from violations inherited from the base fixture.")
+    L.append("")
+    L.append("| tool | role | coverage (effective) | target TP | target FP | target FN | target recall | target F1 | target F1 95% CI |")
+    L.append("|---|---|---|---|---|---|---|---|---|")
+    for tid, m in ok_tools:
+        t = m["target"]
+        L.append(f"| `{tid}` | {m['role']} | {_f(m['control_coverage'], 2)} ({_f(m['effective_coverage'], 2)}) | "
+                 f"{t['confusion']['tp']} | {t['confusion']['fp']} | {t['confusion']['fn']} | {_f(t['recall'])} | "
+                 f"{_f(t['f1'])} | {_ci((t.get('ci95') or {}).get('f1'))} |")
+    L.append("")
+    L.append("## Static accuracy: all (case, control) pairs")
+    L.append("")
+    L.append("| tool | TP | FP | FN | precision | recall | F1 | F1 95% CI | non-target TP/FN | submitted-manifest recall | e2e recall | path robustness | casing acc. | eval errors |")
+    L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     skipped = []
     for tid, m in res["static"].items():
         if m.get("status") != "ok":
@@ -36,29 +55,32 @@ def render(res: dict[str, Any]) -> str:
             continue
         cm = m["confusion"]
         pr = m["path_robustness"]
-        L.append(f"| `{tid}` | {m['role']} | {_f(m['control_coverage'], 2)} | {cm['tp']} | {cm['fp']} | {cm['fn']} | "
+        nt = m["non_target"]["confusion"]
+        L.append(f"| `{tid}` | {cm['tp']} | {cm['fp']} | {cm['fn']} | "
                  f"{_f(m['precision'])} | {_f(m['recall'])} | {_f(m['f1'])} | {_ci(m['ci95'].get('f1'))} | "
+                 f"{nt['tp']}/{nt['fn']} | {_f(m['submitted_manifest']['recall'])} | "
                  f"{_f(m['end_to_end_recall'])} | {_f(pr['value'])} ({pr['robust_groups']}/{pr['eligible_groups']}) | "
-                 f"{_f(m['casing_accuracy']['value'])} |")
+                 f"{_f(m['casing_accuracy']['value'])} | {m['eval_errors']} |")
     if skipped:
         L.append("")
         L.append("Not run:")
         L.extend(skipped)
     L.append("")
     L.append("`ref-pss` is the in-repo reference evaluator (sanity only, not a comparison target). "
-             "Coverage = share of the 19 PSS controls with at least one mapped rule. "
-             "CI = two-stage cluster bootstrap (base fixture, then mutation group).")
-    for tid, m in res["static"].items():
-        if m.get("status") != "ok":
-            continue
+             "Coverage = share of the 19 PSS controls with at least one mapped rule; effective coverage also "
+             "drops declared criteria mismatches. Non-target pairs are mostly violations inherited from the "
+             "base fixture. Submitted-manifest recall drops labels that hold only after API defaulting "
+             "(hostPort under hostNetwork). CI = bootstrap over mutation groups (primary, DESIGN §6.6: fewer "
+             "than 5 base fixtures); a two-stage (base, group) bootstrap is in score.json as auxiliary only.")
+    for tid, m in ok_tools:
         if m["criteria_mismatch"]:
             L.append("")
-            L.append(f"Excluded control(s) for `{tid}` (criteria mismatch / baseline noise): " +
+            L.append(f"Excluded control(s) for `{tid}` (declared criteria mismatch): " +
                      "; ".join(f"`{k}`: {v}" for k, v in m["criteria_mismatch"].items()))
     L.append("")
     L.append("### Recall by control (scored pairs only)")
     L.append("")
-    ok = [(t, m) for t, m in res["static"].items() if m.get("status") == "ok"]
+    ok = ok_tools
     L.append("| control | violations | " + " | ".join(f"`{t}`" for t, _ in ok) + " |")
     L.append("|---|---|" + "---|" * len(ok))
     if ok:
@@ -72,6 +94,18 @@ def render(res: dict[str, Any]) -> str:
     L.append("")
     L.append("## Runtime enforcement (DESIGN §6.2)")
     L.append("")
+    g = res.get("gate") or {}
+    if g.get("status") == "ran":
+        L.append(f"Validity gate (dry-run=server): {g['pass']} pass, {len(g['fail'])} fail, {len(g['error'])} error; "
+                 "failed cases are excluded from all runtime metrics.")
+    else:
+        L.append("Validity gate: not run, so Invalid Rate is N/A and cases are unverified.")
+    L.append("")
+    comp = res.get("runtime_completion")
+    if comp:
+        L.append("Runtime job completion per env: " + ", ".join(
+            f"{e} {v['completed']}/{v['planned']}" for e, v in sorted(comp.items())))
+        L.append("")
     if not res["runtime"]:
         L.append(f"Not measured: {res.get('runtime_status')}. Runtime and gap metrics (§6.2, §6.3) need the "
                  "opt-in kind stage; see README.")

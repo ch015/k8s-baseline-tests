@@ -20,5 +20,8 @@ tools:
 runtime:
   envs: [none, baseline-enforce, restricted-enforce, restricted-warn-audit]
   repeats: 1
+  # DESIGN §7.5: every job once, plus 2 more repeats for a seeded 10% sample (Flakiness)
+  extra_repeats: 2
+  extra_sample: 0.1
   workers: 4
   max_minutes: 30
