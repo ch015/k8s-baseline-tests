@@ -60,6 +60,7 @@ class Operator:
     violates: frozenset[str]
     complies: frozenset[str]
     evidence: tuple[str, ...] = field(default=())
+    effective_only: frozenset[str] = field(default=frozenset())
 
 
 def load_controls(root: Path) -> Controls:
@@ -111,6 +112,9 @@ def load_operators(root: Path, controls: Controls) -> list[Operator]:
         eff = o.get("effects") or {}
         violates = frozenset(eff.get("violates") or [])
         complies = frozenset(eff.get("complies") or [])
+        effective_only = frozenset(eff.get("effective_only") or [])
+        if not effective_only <= violates:
+            raise KbtError(f"{oid}: effective_only must be a subset of violates")
         unknown = (violates | complies) - set(controls.all)
         if unknown:
             raise KbtError(f"{oid}: unknown controls in effects {sorted(unknown)}")
@@ -127,5 +131,5 @@ def load_operators(root: Path, controls: Controls) -> list[Operator]:
             "https://kubernetes.io/docs/concepts/security/pod-security-standards/",
         )
         out.append(Operator(oid, o["kind"], o["target"], o["bases"], tuple(o["paths"]), tuple(edits),
-                            tuple(o.get("aux") or ()), violates, complies, evidence))
+                            tuple(o.get("aux") or ()), violates, complies, evidence, effective_only))
     return out

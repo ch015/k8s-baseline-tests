@@ -51,7 +51,9 @@ operators:
     # hostPort=containerPort for every port when hostNetwork=true. PSA sees the
     # defaulted Pod, so the effective object also violates hostPorts even though the
     # submitted manifest has no hostPort.
-    effects: {violates: [hostNamespaces, hostPorts]}
+    # effective_only: labels that hold for the API-defaulted Pod but not for the submitted
+    # manifest; scoring also reports metrics on the submitted manifest without them.
+    effects: {violates: [hostNamespaces, hostPorts], effective_only: [hostPorts]}
 
   - id: pss.capabilities.add.NET_RAW
     kind: violation

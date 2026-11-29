@@ -215,6 +215,8 @@ def generate(root: Path, *, kinds: tuple[str, ...] = KINDS, bases: list[str] | N
                     "kind": kind,
                     "namespace": ns,
                     "aux_changes": list(op.aux) if op else [],
+                    "effective_only": sorted(c for c in (op.effective_only if op else ())
+                                             if c not in base.violates),
                     "labels": labels,
                     "profile_labels": prof,
                     "validity": {"offline_precheck": "pass", "dry_run_server": "unverified"},

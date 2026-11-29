@@ -5,7 +5,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "id", "group", "base", "base_profile", "shape", "operator",
-               "operator_kind", "target_control", "path", "kind", "namespace", "aux_changes",
+               "operator_kind", "target_control", "path", "kind", "namespace", "aux_changes", "effective_only",
                "labels", "profile_labels", "validity", "expected_runtime", "evidence", "manifest_sha256"],
   "properties": {
     "schema_version": {"const": 1},
@@ -21,6 +21,10 @@
     "kind": {"enum": ["Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"]},
     "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
     "aux_changes": {"type": "array", "items": {"type": "string"}},
+    "effective_only": {
+      "type": "array", "items": {"type": "string"},
+      "description": "controls violated only by the API-defaulted Pod, not by the submitted manifest"
+    },
     "labels": {
       "type": "object",
       "description": "y(t, c) for every PSS control",
