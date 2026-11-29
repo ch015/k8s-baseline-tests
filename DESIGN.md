@@ -1,7 +1,7 @@
 # k8s-baseline-tests 설계 문서 (DESIGN.md)
 
-- 상태: **초안 v0.1-rev4 (v0.1 정적 단계 구현, 런타임 단계는 opt-in·실클러스터 미검증)**. rev3에 v0.1 구현 독립 검토 지적을 반영한 개정본(rev4, [rev4] 표시). 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
-- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4)
+- 상태: **v0.2-rev5 (PSS 정적 + PSA 런타임을 로컬 kind에서 실측, NetworkPolicy 참조 평가기와 kindnet·Calico 실측)**. rev4에 v0.2 구현과 첫 실클러스터 실행 결과를 반영한 개정본(rev5, [rev5] 표시, 요약은 §16). rev4는 v0.1 구현 독립 검토 반영본이다. 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
+- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4, 2026-11-30 rev5)
 - 라이선스: MIT (본 저장소의 코드와 문서. 외부 도구, 표준 문서, 차트는 각자의 라이선스를 따른다. §4 참조)
 
 > **사실 확인 표기 규칙**
@@ -12,7 +12,7 @@
 
 ## 목차
 
-0. 한 줄 요약 · 1. 배경과 동기 · 2. 연구 질문과 가설(2.1 가설, 2.2 관련 표준·도구·선행 연구) · 3. 범위와 비범위 · 4. 대상 데이터와 라이선스 · 5. 정답 구성(5.1 기준 차트, 5.2 변이와 유효성 게이트, 5.3 정답 표기, 5.4 정답 검증, 5.5 NetworkPolicy, 5.6 RBAC) · 6. 평가 지표 · 7. 실험 설계와 기준선(7.1 요인과 교차 범위, 7.2 기준선, 7.3 실행 절차, 7.4 판정 규칙, 7.5 실행 규모, 7.6 사전 분석 계획) · 8. 아키텍처와 디렉터리 · 9. 재현성 · 10. 언어와 도구 선택 · 11. 윤리·안전, 위험과 한계 · 12. 로드맵 · 13. 사실 확인 로그 · 14. 열린 질문 · 15. v0.1 구현과 설계의 차이
+0. 한 줄 요약 · 1. 배경과 동기 · 2. 연구 질문과 가설(2.1 가설, 2.2 관련 표준·도구·선행 연구) · 3. 범위와 비범위 · 4. 대상 데이터와 라이선스 · 5. 정답 구성(5.1 기준 차트, 5.2 변이와 유효성 게이트, 5.3 정답 표기, 5.4 정답 검증, 5.5 NetworkPolicy, 5.6 RBAC) · 6. 평가 지표 · 7. 실험 설계와 기준선(7.1 요인과 교차 범위, 7.2 기준선, 7.3 실행 절차, 7.4 판정 규칙, 7.5 실행 규모, 7.6 사전 분석 계획) · 8. 아키텍처와 디렉터리 · 9. 재현성 · 10. 언어와 도구 선택 · 11. 윤리·안전, 위험과 한계 · 12. 로드맵 · 13. 사실 확인 로그 · 14. 열린 질문 · 15. v0.1 구현과 설계의 차이 · 16. v0.2 구현과 실측
 
 ---
 
@@ -249,6 +249,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 - 정답(케이스 YAML과 기대 결과)은 **참조 Rego나 도구 매핑표보다 먼저 커밋**한다(§7.2, §11.2 순환성).
 - 두 번째 검토자가 변이 연산자 정의와 기대 결과를 독립 검토한다. 1인 프로젝트이므로 v0.1 DoD에 "외부 검토자 1인의 검토 기록"을 넣고, v0.4에 독립 작성자 2인의 일치도를 측정한다(목표 κ ≥ 0.8, PABAK과 함께 보고).
 - [rev4] **정답 독립성의 한계**: 기준 차트, 연산자, 참조 평가기, 그 테스트를 한 사람이 만들었으므로 `lint-specs`의 일치(레이블 = 참조 평가기)는 독립 근거가 아니다. 런타임 첫 실행에서 PSA 레이블을 붙인 네임스페이스에 `kubectl apply --dry-run=server`를 실행해 PSA의 실제 판정과 레이블을 케이스마다 대조하는 단계를 넣는다(PSA를 차등 오라클로 사용). upstream `k8s.io/pod-security-admission` 라이브러리를 직접 호출하는 Go 차등 테스트는 v0.4 후보로 둔다.
+- [rev5] **구현과 결과**: dry-run 대신 런타임 관찰을 쓴다. PSA가 거부·경고 문구에 적는 검사 요약(`specs/envs/psa-checks.yaml`, 실제 출력에서 읽음)을 통제로 바꿔 레이블과 케이스마다 비교한다(`runtime/psa_diff.py`). restricted는 restricted-enforce의 Pod 거부 문구와 restricted-warn-audit 경고를 합쳐 보고, baseline은 baseline-enforce를 본다. v0.1 전체 1,104 케이스에서 두 수준 모두 **1,104/1,104 일치**했다. 경고 문구만 보면 restricted는 1,084/1,104다. 차이 20건은 모두 hostNetwork 워크로드(Pod 제외 5종 × 4)의 hostPorts다. PSA는 워크로드에 대해 API 기본값 처리 전 Pod 템플릿을 평가해 경고하므로, 기본값으로 생기는 hostPort가 경고에는 없고 만들어진 Pod의 거부에는 있다(§16.3). 이 대조는 레이블이 PSA 구현과 맞는지를 보여 줄 뿐, PSS 문서 해석이 맞는지는 보여 주지 않는다(PSA와 레이블이 같은 해석을 공유할 수 있음).
 
 ### 5.5 NetworkPolicy 정답: 연결성 행렬
 
@@ -256,6 +257,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 - 정답 = **기대 연결성 행렬** M*(src, dst, port, proto) ∈ {allow, deny}. NetworkPolicy 의미론(Kubernetes 문서의 선택자 규칙, 기본 격리 규칙)으로 계산하는 **참조 평가기**를 본 프로젝트가 작성하고, 손으로 계산한 소형 사례로 검증한다.
 - `hostNetwork` Pod, 이미 열린 연결, 노드 로컬 트래픽처럼 문서가 "구현마다 다를 수 있음"으로 둔 셀은 **미정(undefined)** 으로 표시하고 채점에서 제외한 뒤 따로 보고한다.
 - **측정 순서(고정)**: (1) 서버·클라이언트 Pod 생성 전에 NetworkPolicy 적용, (2) 준비 확인: 기대 deny 셀 하나가 막히고 **기대 allow 셀 하나가 열릴 때까지** 대기(문서상 allow 규칙은 격리 규칙보다 늦게 적용될 수 있음 ✅), 제한 시간 초과 시 error, (3) 전체 행렬 측정. 정책보다 먼저 만든 Pod로 측정하지 않는다(처리 전 Pod는 보호 없이 시작될 수 있음 ✅).
+- [rev5] **v0.2 구현**: 토폴로지는 네임스페이스 3개(x, y, z)와 프로브 Pod 4개(a, b ∈ x, c ∈ y, d ∈ z; agnhost `porter`가 80·81 TCP를 연다), 셀은 자기 자신을 뺀 (src, dst, port) 24개다. 의도한 정책 집합(`specs/netpol/base.yaml`)은 b→a:80과 c→a:80만 연다. 변이 5개(위반 4, 과잉 차단 1)와 음성 대조 3개를 더해 9 케이스이고, 레이블은 M*(case)와 M*(base)의 셀 비교로 정한다(`netpol/evaluator.py`, `netpol/cases.py`). ipBlock은 `/0`(except 없음)일 때만 Pod IP를 포함한다고 보고, 그 밖의 CIDR은 클러스터가 주는 IP에 달려 있어 미정으로 둔다. ⚠️ Pod 간 트래픽에 ipBlock이 적용되는지는 문서가 정하지 않으므로 실측으로 확인한다(kindnet·Calico 모두 적용됨, §16.4). 측정 순서는 위의 고정 순서 그대로이며, 프로브는 `agnhost connect --timeout=2s`, 성공 = allow, TIMEOUT/REFUSED = deny, 그 밖의 실패 = error다.
 - [rev2] **fail-open 구현 주의**: kind v0.33.0의 kindnetd는 정책 데이터플레인을 `FailOpen: true`로 설정한다 ✅(`images/kindnetd/cmd/kindnetd/main.go`). 정책 처리 오류가 "차단 실패(False-Open)"로 나타날 수 있으므로, kindnet 환경의 False-Open 셀은 kindnetd 로그와 함께 기록하고 EG 하위 유형 중 구현 공백 후보로 표시한다.
 
 ### 5.6 RBAC 정답: 필요 권한 집합과 부여 권한 집합
@@ -342,6 +344,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 - **도구 간 비교**: 변이 그룹 단위 **쌍체 순열 검정**(그룹 안의 두 도구 판정을 함께 교환). 보조로 클러스터 보정 McNemar(Obuchowski 방식; Obuchowski, "On the comparison of correlated proportions for clustered data", *Statistics in Medicine* 17(13):1495–1507, 1998, DOI 10.1002/(SICI)1097-0258(19980715)17:13<1495::AID-SIM863>3.0.CO;2-I — 서지 ✅ Crossref, 본문 미대조 ⚠️)를 보고한다.
 - **다중 비교**: §7.6 사전 지정 비교에 Holm 보정.
 - **사전 표본 계산(근사)**: 쌍체 이진 판정에서 재현율 차이 δ를 검출하는 데 필요한 독립 단위 수는 대략 n ≈ (z_{1−α/2} + z_{1−β})² · p_d / δ² (p_d = 두 도구 판정이 다른 비율)이다(McNemar 근사. 출처 후보: Connor, "Sample Size for Testing Differences in Proportions for the Paired-Sample Design", *Biometrics* 43(1):207, 1987, DOI 10.2307/2531961 — 서지 ✅ Crossref. 이 근사식이 원문 식과 같은지는 ⚠️ 본문 미대조. 다음 확인: v0.1 파일럿 후 표본 재계산 시 원문 식으로 다시 계산). α=0.05, 검정력 0.8, δ=0.1, p_d=0.15로 두면 n ≈ 7.84 × 0.15 / 0.01 ≈ 118. 변이 그룹 안의 상관을 설계 효과 DEFF = 1 + (m−1)ρ (그룹당 케이스 m, 그룹 내 상관 ρ)로 반영하면 m=6, ρ=0.5일 때 DEFF=3.5. 따라서 위반 케이스 약 **410개(≈ 118 × 3.5)**, 변이 그룹 약 70개가 필요하다. v0.1 계획 규모(§7.5)는 이를 넘는다. p_d와 ρ는 v0.1 파일럿(기준 차트 1개)에서 추정해 다시 계산하고 그 결과를 문서에 고정한다.
+- [rev5] **파일럿 결과(`kbt pilot`, v0.1 전체 실행)**: 목표 통제 위반 쌍 714개(변이 그룹 80개, 그룹당 평균 m = 8.9쌍), 도구 쌍 Kyverno CLI ↔ kube-score에서 **p_d = 0.908**, 그룹 내 상관(일원 분산분석 ICC) **ρ = 1.0**이다. 기준 차트 1개(`restricted-base-web`, 180쌍·25그룹)만 쓰면 p_d = 0.900, ρ = 1.0으로 같다. ρ = 1은 정적 도구가 결정론적이라 같은 연산자의 경로·리소스 변형에서 판정이 같기 때문이다. 따라서 DEFF = m이고 **독립 단위는 사실상 변이 그룹**이다. 계획값 p_d = 0.15, δ = 0.1이면 필요한 그룹은 약 118개로 v0.1의 80개보다 많다. 즉 v0.1 행렬은 재현율 차이 0.1 수준의 도구 비교에는 검정력이 부족하다(실측 p_d에서는 관찰된 차이 0.908을 검출하는 데 그룹 9개면 충분하다). 대응: 도구 비교의 단위를 변이 그룹으로 보고(§6.6의 그룹 부트스트랩과 같은 단위), 작은 차이를 비교하려면 기준 차트와 연산자를 늘려 그룹을 118개 이상으로 만든다(v0.4). Kyverno ↔ `ref-pss`는 p_d = 0이라 쓸모가 없다. 이 근사식과 Connor(1987) 원문 식의 대조는 여전히 ⚠️ 미완이다.
 - 런타임 반복 결과는 다수결로 r_e(t)를 정하고, 불일치 자체를 Flakiness로 보고한다.
 
 ## 7. 실험 설계와 기준선
@@ -406,6 +409,7 @@ score: §6 지표
 - **거부 원인 분류**: PSA는 `Forbidden` 상태와 메시지 형식 `pods "<name>" is forbidden: violates PodSecurity "<level>:<version>": <통제별 상세>`로 구분한다 ✅(v1.37.3 `pod-security-admission/admission/admission.go`의 `"violates PodSecurity %q: %s"`, `response.go`의 `apierrors.NewForbidden`; 상세 부분 문구는 통제별 검사 함수가 만든다), Kyverno·Gatekeeper는 메시지에 포함된 웹훅/정책 이름, API 검증은 `Invalid value`/`Forbidden` 필드 오류로 구분한다. 분류 규칙은 `specs/envs/deny-reasons.yaml`에 두고, 분류되지 않은 메시지는 other로 남겨 사람이 검토한다.
 - [rev4] **deny와 error의 구분**: deny/deferred-deny는 거부 원인이 어드미션(psa, kyverno, gatekeeper, other-admission)일 때만 준다. API 검증 오류는 invalid, 그 밖의 실패(API 서버 연결 거부, 종료 중인 네임스페이스, kubectl 시간 초과, `--from=cronjob/w` 대상 없음, ResourceQuota 등)는 error로 기록해 집행 지표의 분모에서 뺀다. FailedCreate 이벤트는 이유가 정확히 `FailedCreate`인 것만 본다(`FailedCreatePodSandBox` 같은 kubelet 이유 제외). 케이스 실행 중 예외도 error로 기록하고 실행 전체는 계속한다.
 - 대기 상한 안에 어느 조건도 만족하지 않으면 error다.
+- [rev5] **실제 출력으로 확인**: kind v0.33.0 / kube-apiserver v1.37.0에서 잡은 출력(`tests/fixtures/kind-v1.37.0/`)으로 규칙을 검증했다. 워크로드 5종 모두 Warning `FailedCreate`가 정확한 이유 문자열로 나오고(ReplicaSet·DaemonSet·Job은 "Error creating: …", StatefulSet은 "create Pod w-0 in StatefulSet w failed error: …"), CronJob은 `--from=cronjob`으로 만든 Job에 대해 CronJob 쪽 `UnexpectedJob` 경고가 함께 나지만 판정에는 쓰지 않는다. 종료 중인 네임스페이스에 만들기는 `Forbidden … unable to create new content in namespace … because it is being terminated`로 어드미션 문구가 없어 error가 되고, 없는 CronJob은 `NotFound` → error, API 검증은 `is invalid:` → invalid다. 전체 실행 5,296 작업에서 error·invalid는 0건이다. 대기 상한(Pod 60초, 그 밖 120초)은 넘은 적이 없고 가장 긴 작업은 StatefulSet 54초다(§7.5 [rev5]).
 - [rev3] **v0.1 구현**: 케이스마다 네임스페이스가 따로 있으므로, ownerReferences 체인 대신 네임스페이스 안의 Warning `FailedCreate*` 이벤트와 Pod 수를 2초 간격으로 조회(polling)해 판정한다(`runtime/observe.py`). watch 수집은 아직 없다. 대기 상한(Pod 60초, 그 밖 120초)은 `specs/envs/psa.yaml`에 둔다. 런타임 단계는 실제 클러스터에서 아직 실행하지 않았다(§15.4).
 
 ### 7.5 실행 규모 추정
@@ -431,6 +435,8 @@ v0.1 PSS 계획(수치는 계획값이며 v0.1 파일럿에서 실측해 갱신�
 - v0.2 NetworkPolicy: 정책 케이스 약 40개 × CNI 4 × 반복 5(CNI 프로그래밍 지연 때문) × 케이스당 ⚠️ 가정 60초(Pod 9개, 셀 약 144개) / 병렬 4 → 약 13시간. 줄이는 방법: 반복 5는 kindnet만, 나머지 CNI는 3회.
 - **CI 축소 매트릭스**: PSS 연산자 10개 × {Pod, Deployment} × `restricted-base` 1개 + 음성 대조군 5개 = 25 케이스, PSA restricted-enforce 1환경, 반복 1회, 정적 도구 2개(kubeconform, Kyverno CLI). NetworkPolicy 5 케이스 × kindnet 1회. 목표 20분 이내. [rev4] v0.1 구현(`experiments/ci-mini.yaml`)은 위반 연산자 10개 + 음성 대조 연산자 5개를 {Pod, Deployment}에 모두 적용하고 기준 케이스 2개를 더해 32 케이스이며, 정적 도구는 kubeconform·Kyverno CLI에 sanity용 `ref-pss`를 더한 3개다(`ref-pss`는 프로세스 안에서 돌아 비용이 없다). 이 구성을 CI 축소 매트릭스의 정의로 한다.
 - 하드웨어 기준(가정): 8코어, 메모리 16GB 이상. v0.1에서 실측해 기록한다.
+- [rev5] **실측(2026-11-30)**: 호스트 Apple M4 Pro, Rancher Desktop VM(moby 29.9.2) 6 CPU · 11.7 GiB, kind 단일 노드. v0.1 전체(1,104 케이스, PSA 4환경, 1회 + 10% 표본 110 케이스 3회 = 5,296 작업, 작업자 8)가 **25분 32초**(정적 약 10초, 게이트 1,104건 38초 포함)에 시간 상한 없이 끝났다. 작업당 시간 중앙값 0.31초, 평균 2.17초. 종류별 평균: Pod 0.22초, Deployment 1.02초, DaemonSet 0.96초, Job 0.86초, CronJob 0.97초, **StatefulSet 8.60초(p95 35.8초, 최대 54.2초)**. 처리량은 대략 3.6 작업/초이고, 네임스페이스 삭제가 쌓이면(최대 약 300개 Terminating) API 서버 CPU가 포화돼 2.5 작업/초까지 떨어졌다. 위 표의 가정 "케이스당 15초, 약 2.4시간"은 실측과 다르다. 같은 구성에서 실험을 키울 때의 추정은 작업당 약 0.28초(작업자 8, 벽시계 기준)이며, StatefulSet 비중이 크면 늘어난다.
+- [rev5] **NetworkPolicy 실측**: 9 케이스 × 24 셀 × 반복 3, 케이스 병렬 3. kindnet 97초, Calico 109초(클러스터 생성 + Calico 설치 61초 별도). 실행당 중앙값 약 10.7초이며, 대부분 deny 셀의 2초 연결 시간 초과와 Pod 준비 대기다. 위 v0.2 가정(케이스당 60초, CNI 4개 13시간)은 이 9 케이스 규모에서는 과대였다.
 - LLM 호출은 v0.1–v0.5 설계에 없다. 아래 비용 추정은 v0.6–v0.9에서 LLM 기반 도구를 평가 대상에 넣을지 결정할 때(§11.2, §12) 쓸 참고값이다.
 
 **비용 추정** [rev2] (⚠️ **추정치**. 토큰 수와 호출 수는 가정이며, 파일럿 측정 후 갱신한다)
@@ -594,7 +600,7 @@ k8s-baseline-tests/
 ### 11.1 윤리·안전
 
 - **허가된 대상만**: 모든 런타임 실험은 실험자가 소유한 로컬 kind 클러스터에서만 한다. 원격 클러스터, 공유 클러스터, 클라우드 계정을 대상으로 하는 실행 경로를 코드에 두지 않는다.
-- **안전장치(v0.1, 모두 만족해야 실행)**: (1) 현재 kubeconfig 컨텍스트가 `kind-` 접두사이고 같은 이름의 클러스터가 `kind get clusters` 목록에 있다, (2) API 서버 엔드포인트 호스트가 루프백(127.0.0.1 또는 ::1)이다, (3) 노드 이름이 로컬 컨테이너 런타임의 kind 노드 컨테이너와 일치한다. 컨텍스트 이름은 사용자가 바꿀 수 있으므로 (1)만으로는 부족하다.
+- **안전장치(v0.1, 모두 만족해야 실행)**: (1) 현재 kubeconfig 컨텍스트가 `kind-` 접두사이고 같은 이름의 클러스터가 `kind get clusters` 목록에 있다, (2) API 서버 엔드포인트 호스트가 루프백(127.0.0.1 또는 ::1)이다, (3) 노드 이름이 로컬 컨테이너 런타임의 kind 노드 컨테이너와 일치한다. 컨텍스트 이름은 사용자가 바꿀 수 있으므로 (1)만으로는 부족하다. [rev5] (1)은 "kbt 전용 kubeconfig(`.cache/kbt/kubeconfig`)에 `kind-<이름>` 컨텍스트가 있다"로 바꿨다. 모든 kubectl 호출이 `--context kind-<이름>`을 넘기고 사용자 `~/.kube/config`는 쓰지 않는다(§16.1).
 - **실데이터 금지**: 실제 시크릿, 자격 증명, 개인정보, 실제 조직 설정을 쓰지 않는다. 픽스처의 Secret은 무작위 생성 더미 값이다.
 - **공격 기법의 범위**: RBAC 권한 상승 경로는 SAR로 "가능 여부"만 확인한다. 실제 상승을 수행하는 공격 코드(토큰 탈취, 노드 탈출)는 작성하지 않는다. privileged/hostPath 변이는 Pod 생성 가능 여부만 관찰하고 호스트에 접근하는 명령을 실행하지 않는다.
 - **공개 차트 결과 공개**: 공개 차트에서 과잉 권한이나 오설정을 발견하면 결과 공개 전에 해당 프로젝트의 보안 정책(SECURITY.md)에 따라 알린다. 단순 기본값 문제는 일반 이슈로 처리할 수 있다.
@@ -647,6 +653,7 @@ k8s-baseline-tests/
   - 정답 커밋(`specs/`, `fixtures/`)이 참조 평가기 커밋보다 먼저다(커밋 순서로 기록).
   - 미구현·미완: 실제 클러스터 런타임 실행과 유효성 게이트 실행(개발 호스트에 Docker 데몬 없음), 파일럿 기반 p_d·ρ·케이스당 시간 측정, Conftest 참조 Rego(파이썬 평가기로 대체, §15.1), 도구 "전체 규칙 활성" 설정, 도구 간 순열 검정·Holm 보정의 보고서 연결, Obuchowski 클러스터 보정 McNemar(§6.6, 미구현), PSA 차등 대조(§5.4 [rev4]), 실제 kind 출력 픽스처(stderr·이벤트 JSON) 기반 판정 테스트, ct·helm-unittest 시험(Helm 렌더링을 쓰지 않으므로 해당 없음, §15.1), 사용자 네임스페이스 Pod 실행 시험, NSA/CISA PDF 대조, 체계적 문헌 조사, 외부 검토자 검토 기록.
   - 따라서 v0.1 DoD("`kbt run experiments/v0.1-pss.yaml` 한 번으로 … D·BS·EG·PA·NA·κ·PABAK 표")는 **정적 부분만 충족**한다.
+- [rev5] **v0.2 시점 갱신(2026-11-30)**: 런타임 실행, 유효성 게이트, 파일럿 p_d·ρ·케이스당 시간, PSA 차등 대조, 실제 kind 출력 기반 판정 테스트를 로컬 kind에서 실제로 실행해 끝냈다(§16). 이로써 v0.1 DoD의 런타임 표도 나온다. 남은 v0.1 항목: Conftest Rego, 도구 "전체 규칙 활성" 설정, 순열 검정·Holm의 보고서 연결, Obuchowski McNemar, 사용자 네임스페이스 Pod 실행 시험, NSA/CISA PDF 대조, 체계적 문헌 조사, 외부 검토자 검토 기록.
 - **DoD**: `kbt run experiments/v0.1-pss.yaml` 한 번으로 정적 도구별 F1과 프로파일 일치 조건의 D·BS·EG·PA·NA·κ·PABAK 표가 나온다. 같은 커밋에서 다시 실행하면 정적 수치는 동일하고 런타임 수치는 Flakiness 범위 안에서 동일하다. 외부 검토자 1인의 케이스 검토 기록이 있다.
 
 ### v0.2: NetworkPolicy와 어드미션
@@ -654,6 +661,7 @@ k8s-baseline-tests/
 - CNI 요인: kindnet, Calico, Cilium, 미구현 대조군(측정기 검증).
 - Kyverno 어드미션 런타임 기준선(§7.2-4)과 구현 공유 대조군. Chainsaw 실행기 시험.
 - **DoD**: CNI별 Matrix Accuracy, False-Open/Closed Rate와 셀 단위 불일치 목록, 정책 엔진 기준선의 정적–런타임 표가 나온다.
+- [rev5] **구현 현황(2026-11-30)**: 구현·실측: NetworkPolicy 참조 평가기와 골든 테스트, 9 케이스(위반 4, 과잉 차단 1, 음성 대조 3 + 기준), 프로브 매트릭스, CNI 2종(kindnet, Calico v3.33.1 digest 고정) 실측, 정적 존재 검사 2종(내장 `np-exists`, kube-score `pod-networkpolicy`)과 런타임 격리의 비교, 셀 단위 불일치 목록(`mismatches.jsonl`). 미구현: Cilium, 정책 미구현 대조군(flannel), Kyverno 어드미션 런타임 기준선, Chainsaw. 케이스 9개는 H2의 CNI 간 차이 검정(0.05 차이)에 턱없이 적다(§16.4).
 
 ### v0.3: RBAC와 공개 차트
 - RBAC 변이, Ω_RBAC 열거, risky 집합, SAR, 감사 로그 + audit2rbac.
@@ -803,6 +811,7 @@ k8s-baseline-tests/
 ### 15.4 남은 미검증 항목 (v0.1)
 
 - 런타임 단계 전체(kind 실행기, 유효성 게이트, 판정 규칙의 실제 메시지 형식, 대기 상한): 코드와 단위 테스트만 있다. 다음 확인: Docker가 있는 호스트 또는 CI `runtime-kind` 수동 실행.
+- [rev5] 런타임 단계 전체는 v0.2에서 실제 kind로 실행했다(§16). 아래 두 항목 중 agnhost 실행은 확인됐고(PSA가 허용한 케이스의 Pod가 생성됨, NetworkPolicy 프로브는 Ready), 사용자 네임스페이스 Pod가 Running까지 가는지는 판정 규칙(Pod 생성 = allow)이 보지 않아 따로 확인하지 않았다.
 - 사용자 네임스페이스 Pod 실행(§5.2): 런타임 단계와 함께 확인.
 - agnhost 하위 명령(`serve-hostname`, `dns-suffix`, `pause`)이 기준 픽스처에서 정상 실행되는지: 런타임 단계와 함께 확인(어드미션 판정에는 영향 없음).
 - 나머지는 §12 v0.1 [rev3] 미구현 목록과 §13의 ⚠️ 항목.
@@ -828,3 +837,53 @@ k8s-baseline-tests/
 | `FailedCreate` 접두사 일치 | 이유 정확 일치 | `runtime/observe.py` |
 
 회귀 테스트는 `tests/test_review_regressions.py`에 있다(검토 대상 커밋에서 25개 중 24개 실패, 수정 후 전부 통과). 런타임 코드는 모의 kubectl로만 검증했고, 실제 kind 출력으로 판정 규칙을 검증하는 일(검토 M-9)은 Docker가 있는 환경에서 런타임을 처음 실행할 때 한다. 그 전에는 런타임 결과를 공개하지 않는다.
+
+## 16. v0.2 구현과 실측 [rev5]
+
+### 16.1 실행 환경과 명령
+
+로컬 kind만 쓴다. Docker는 Rancher Desktop(moby 29.9.2, VM 6 CPU · 11.7 GiB, 호스트 Apple M4 Pro, darwin-arm64). kbt는 자기 kubeconfig(`.cache/kbt/kubeconfig`, `KBT_KUBECONFIG`로 변경 가능)만 쓰고 사용자의 `~/.kube/config`를 읽거나 바꾸지 않는다. 안전장치(§11.1)의 첫 검사는 "현재 컨텍스트"에서 "kbt kubeconfig에 `kind-<이름>` 컨텍스트가 있음"으로 바꿨다(모든 호출이 `--context`를 넘기므로 현재 컨텍스트는 의미가 없고, 두 번째 클러스터를 만들면 첫 클러스터가 거부됐다). 실행 순서는 README "런타임 단계"와 같다. 사용한 클러스터는 실행 뒤 모두 삭제했다.
+
+### 16.2 PSS 런타임 결과 (v0.1 전체 행렬, 2026-11-30)
+
+| 환경 | 케이스 | 결과 | Enforcement Rate | Deferred Failure Rate | Invalid Rate | 기대 일치 | Flakiness (110 케이스 × 3) |
+|---|---|---|---|---|---|---|---|
+| none | 1,104 | allow 1,104 | N/A | N/A | 0 | 1.000 | 0 |
+| baseline-enforce | 1,104 | deny 82, deferred-deny 410, allow 612 | 1.000 | 0.833 | 0 | 1.000 | 0 |
+| restricted-enforce | 1,104 | deny 147, deferred-deny 735, allow 222 | 1.000 | 0.833 | 0 | 1.000 | 0 |
+| restricted-warn-audit | 1,104 | allow 1,104 | N/A | N/A | 0 | 1.000 | 0 |
+
+- 유효성 게이트 1,104/1,104 통과. 거부 원인은 모두 `psa`. Deferred Failure Rate 0.833 = 리소스 6종 중 Pod를 뺀 5종이 모두 지연 실패이기 때문이다(종류별 Pod 0, 나머지 1.0).
+- 정적–런타임(프로파일 일치): Kyverno CLI와 `ref-pss`는 두 환경 모두 D = 0(κ = PABAK = 1). kube-score는 Blind-Spot Rate 0.927(baseline)·0.959(restricted), kubeconform은 1.000이고, 불일치는 모두 "도구에 해당 규칙 없음(no_rule)"이다. Enforcement-Gap은 어느 도구에서도 0건이다.
+- 이 결과는 정적 도구 중 PSS 정책 엔진(Kyverno `pod-security-vpol`)이 PSA와 같은 판정을 낸다는 것이며, H1("정책 엔진 기준선 D ≥ 0.05")은 이 합성 행렬에서는 **기각 방향**이다(D = 0, CI 계산은 v0.3 이후 그룹 단위로). 다만 기준 차트·연산자를 한 사람이 만들었고(§5.4 [rev4]), 공개 차트에서는 다를 수 있다(v0.3).
+
+### 16.3 첫 실행에서 드러난 문제와 수정
+
+| 문제 | 영향 | 수정 | 회귀 테스트 |
+|---|---|---|---|
+| 런타임 메시지를 500자에서 자름 | 검사가 여러 개인 PSA 거부 문구(5,296 중 498건)가 잘려 PSA 차등 대조에 미분류 요약(`seccompP…`)과 kube-score 불일치 원인 `unparsed_psa_message` 30건이 생김 | 4,000자 보존 | `test_long_psa_message_is_kept_beyond_500_chars` |
+| `--observations`가 `--out` 안의 파일을 읽기 전에 지움, 지운 뒤 다시 쓰지 않음 | 같은 디렉터리에서 재채점하면 입력 유실 | 먼저 읽고, 재채점 입력을 `--out`에 다시 기록 | `test_replay_reads_observations_inside_out_before_clearing` |
+| YAML 덤프가 문자열 `y`를 따옴표 없이 씀 | go-yaml v2(kubectl, kube-score)가 bool로 읽음. NetworkPolicy 레이블 `kbt-np: y`에서 kube-score 실패 | YAML 1.1 bool 문자열은 따옴표 | `test_yaml_dump_quotes_yaml11_booleans` (PSS 매니페스트 해시 1,104개 불변) |
+| 안전장치가 현재 컨텍스트를 요구 | 클러스터 두 개를 쓰면 먼저 만든 쪽이 거부됨 | 컨텍스트 존재 검사 | `test_safety_second_local_cluster_does_not_need_current_context` |
+| PSA 경고는 워크로드의 기본값 처리 전 템플릿을 평가 | 경고만 쓰면 hostNetwork 워크로드 20건이 hostPorts를 놓친 것처럼 보임 | restricted 차등 대조에 enforce 거부 문구 합침, 경고만의 결과는 따로 보고 | `test_psa_restricted_joins_enforce_denial_with_template_warning` |
+
+판정 규칙(§7.4) 자체는 실제 출력에서 고칠 곳이 없었다(§7.4 [rev5]). 위 표의 앞 2건 때문에, 이 문서와 README의 PSS 수치는 수정된 코드로 새 clone에서 다시 실행한 결과로 확정한다(README "v0.2 결과").
+
+### 16.4 NetworkPolicy 결과 (9 케이스 × 24 셀 × 반복 3)
+
+| CNI | 셀 | Matrix Accuracy | False-Open | False-Closed | error 실행 | Flakiness |
+|---|---|---|---|---|---|---|
+| kindnet (kindnetd, 노드 이미지 내장) | 216 | 1.000 | 0.000 | 0.000 | 0 | 0 |
+| Calico v3.33.1 | 216 | 1.000 | 0.000 | 0.000 | 0 | 0 |
+
+- deny 셀은 두 CNI 모두 TIMEOUT(패킷 drop)으로 나왔다. 준비 확인은 실행마다 약 2.1초(첫 deny 셀의 연결 시간 초과)에 끝났다.
+- ipBlock `0.0.0.0/0`은 두 CNI 모두 Pod 간 트래픽에 적용됐다(`np.ipBlockAll`의 d→a:80이 열림). 참조 평가기의 가정과 같다.
+- **정적 존재 검사 vs 런타임 격리(H2 뒷부분)**: 내장 `np-exists`와 kube-score `pod-networkpolicy`는 같은 판정을 냈다. finding이 없는 8 케이스 중 런타임에서 의도한 차단이 지켜진 것은 5개로 **정밀도 0.625**다. 놓친 3개는 `np.overbroadNamespaceSelector`, `np.ipBlockAll`, `np.egressUnrestricted`로, 정책이 모든 Pod를 선택하고 있어 존재 검사로는 보이지 않는다. 케이스 9개짜리 점추정이므로 H2의 "정밀도 < 0.7" 판정 기준(95% CI 하한)에는 쓸 수 없다.
+- **CNI 간 차이(H2 앞부분)**: 이 9 케이스에서는 차이가 없다. 두 구현 모두 문서 의미론대로 동작했다. fail-open(kindnetd) 효과나 구현 차이를 보려면 정책 처리 오류·대규모 정책·named port 경계 같은 케이스와 정책 미구현 대조군(flannel)이 필요하다(미구현).
+
+### 16.5 v0.2에서 하지 않은 것
+
+- Cilium, flannel 대조군, Kyverno 어드미션 런타임, Chainsaw: 미구현.
+- LLM 기반 방법: 이 저장소의 범위(§3.2)에 없다. LLM 호출 코드도, 실제 모델 결과도 없다.
+- 사람 판정: 불일치 조정은 양식과 절차만 있다(`docs/adjudication.md`, `adjudication.csv`의 verdict 열은 비어 있음). 정답 독립 검토(gold)와 사람 참가자 실험은 하지 않았다.
+- 외부 클러스터·클라우드 계정에는 어떤 요청도 보내지 않았다. 네트워크 사용은 고정 URL 다운로드(체크섬 확인)와 컨테이너 이미지 pull(digest 고정)뿐이다.
