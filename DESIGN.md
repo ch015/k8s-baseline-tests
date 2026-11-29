@@ -1,0 +1,701 @@
+# k8s-baseline-tests 설계 문서 (DESIGN.md)
+
+- 상태: **초안 v0.1-rev1 (코드 없음)**. 독립 검토(REVIEW.md) 반영본. 처리 내역은 REVIEW-RESPONSE.md에 있다.
+- 작성일: 2026-11-29 (개정: 2026-11-29)
+- 라이선스: MIT (본 저장소의 코드와 문서. 외부 도구, 표준 문서, 차트는 각자의 라이선스를 따른다. §4 참조)
+
+> **사실 확인 표기 규칙**
+> - ✅ **확인**: 1차 출처(저장소 LICENSE 파일, GitHub API 메타데이터, 공식 문서·소스 원문, Crossref/arXiv 메타데이터, Docker Hub API)를 작성일 기준으로 직접 확인함. 확인 방법은 §13 "사실 확인 로그"에 기록.
+> - 🔎 **2차 확인**: 웹 검색 결과의 요약 수준에서만 확인함. 원문을 끝까지 읽지 않았음.
+> - ⚠️ **미확인**: 일반 지식이나 추정에 기반함. 구현 전에 확인해야 함.
+> - ⚖️ **법적 해석 필요**: 사실은 확인했지만 적용 방식이 법적 해석에 달려 있음. 이 문서는 법률 자문이 아님.
+
+## 목차
+
+0. 한 줄 요약 · 1. 배경과 동기 · 2. 연구 질문과 가설(2.1 가설, 2.2 관련 표준·도구·선행 연구) · 3. 범위와 비범위 · 4. 대상 데이터와 라이선스 · 5. 정답 구성(5.1 기준 차트, 5.2 변이와 유효성 게이트, 5.3 정답 표기, 5.4 정답 검증, 5.5 NetworkPolicy, 5.6 RBAC) · 6. 평가 지표 · 7. 실험 설계와 기준선(7.1 요인과 교차 범위, 7.2 기준선, 7.3 실행 절차, 7.4 판정 규칙, 7.5 실행 규모, 7.6 사전 분석 계획) · 8. 아키텍처와 디렉터리 · 9. 재현성 · 10. 언어와 도구 선택 · 11. 윤리·안전, 위험과 한계 · 12. 로드맵 · 13. 사실 확인 로그 · 14. 열린 질문
+
+---
+
+## 0. 한 줄 요약
+
+Kubernetes 보안 기준선(Pod Security Standards, NetworkPolicy, RBAC 최소권한)을 **Helm 차트에 대한 정책 테스트**로 만들고, 같은 테스트 케이스를 **kind 클러스터에서 실제로 배포해 거부/허용 동작을 관찰**한다. 이를 통해 **정적 검사(렌더링된 매니페스트 분석)의 판정과 런타임 동작이 얼마나, 어떤 경우에 어긋나는지**를 재현 가능하게 측정하는 공개 연구 벤치마크다.
+
+## 1. 배경과 동기
+
+- Helm 차트 보안 검사는 대부분 `helm template` 결과를 정적 분석기(kube-score, Checkov, Kubescape, Polaris, Conftest 등)에 넣는 방식이다. 정적 판정이 "통과"여도 클러스터에서는 거부될 수 있고, 반대로 "위반"으로 표시돼도 실제로는 아무 것도 막히지 않을 수 있다.
+- 이 차이가 생기는 구조적 이유가 몇 가지 알려져 있다.
+  - **Pod Security Admission(PSA)의 enforce 모드는 워크로드 리소스(Deployment, Job 등)에는 적용되지 않고, 그 결과로 생긴 Pod에만 적용된다.** audit/warn은 워크로드 리소스에도 적용된다 ✅(Kubernetes 문서). 그래서 `helm install`은 성공하고 Pod만 생성되지 않는 상태가 생긴다. 정적 검사는 이 지연된 실패를 표현하지 못한다.
+  - **NetworkPolicy는 이를 구현하는 네트워크 플러그인이 없으면 아무 효과가 없다.** 구현이 있어도 정책 처리 시점은 API로 알 수 없고, 처리 전에 만들어진 Pod는 보호 없이 시작될 수 있다 ✅(Kubernetes 문서 "Pod lifecycle" 절). 정적 검사는 "정책이 존재하는가"만 볼 수 있다.
+  - **RBAC의 실효 권한**은 ClusterRole 집계(aggregation), 다른 차트나 기본 바인딩, `escalate`/`bind`/`impersonate` 같은 동사에 따라 매니페스트 하나만 봐서는 알 수 없다 ✅(Kubernetes RBAC Good Practices 문서).
+  - Helm **values 조합**에 따라 렌더링 결과가 달라진다. 기본값으로만 검사하면 문서화된 값으로 켤 수 있는 위반을 놓친다.
+  - **API 객체 검증(validation)** 이 PSA보다 먼저 일부 조합을 거부한다(예: `privileged: true`와 `allowPrivilegeEscalation: false` 동시 설정, Pod 템플릿의 `ephemeralContainers`) ✅(kubernetes v1.37.3 `validation.go`). 런타임 "거부"가 모두 보안 정책 집행은 아니다.
+- 선행 연구는 매니페스트·차트의 정적 오설정 빈도, 정적 도구 간 불일치, 지침과 스캐너의 커버리지 차이, 자동 수정 후 기능 회귀를 다뤘다(§2.2). 정적 판정을 **구성상 정답과 런타임 집행 관찰로 함께 검증**하고 그 차이를 지표로 정의한 공개 벤치마크는 찾지 못했다. ⚠️ 미확인: 체계적 문헌 조사는 v0.1 과제다(후보 목록 §2.2).
+
+## 2. 연구 질문과 가설
+
+| ID | 질문 | 핵심 지표(§6) |
+|---|---|---|
+| **RQ1 정적 정확도** | 정적 도구는 구성상 정답이 알려진 위반을 얼마나 정확히 찾는가? 어떤 통제를 아예 다루지 못하는가? | Control Coverage, Static Precision/Recall/F1, Path Robustness |
+| **RQ2 런타임 집행** | 같은 위반을 kind 클러스터에 배포하면 실제로 거부·차단되는가? 집행 지점(PSA, Kyverno 어드미션, CNI, RBAC 인가)별로 어떻게 다른가? | Enforcement Rate, Deferred Failure Rate, Invalid Rate, NetworkPolicy Matrix Accuracy, False-Open Rate |
+| **RQ3 정적–런타임 차이** | **프로파일이 일치하는 조건**에서 정적 판정과 런타임 결과가 어긋나는 비율은 얼마이고, 어긋남은 어떤 유형(정적 사각지대 / 집행 공백)으로 나뉘는가? | Disagreement Rate, Blind-Spot Rate, Enforcement-Gap Rate, κ와 PABAK, 양성·음성 일치율 |
+| **RQ4 최소권한** | 차트가 부여하는 RBAC 권한 중 워크로드에 필요한 권한은 얼마인가? 정적 RBAC 검사는 과잉·위험 권한을 얼마나 잡는가? | Excess Privilege Ratio, Risky-Verb Detection Recall, Effective-vs-Declared Gap |
+| **RQ5 민감도** (v0.4+) | 결과는 PSA 정책 버전, Kubernetes 클러스터 버전, CNI 종류, Helm values 조합에 따라 얼마나 달라지는가? | 조건별 지표 차이, Values Sensitivity |
+
+### 2.1 가설 (사전 등록 성격, 결과로 검증)
+
+각 가설은 **판정 기준(기각 조건)** 을 함께 둔다. 판정 기준과 케이스 목록은 실행 전에 저장소에 커밋하고 릴리스 태그로 고정한다(저장소 생성 후). 외부 시간 기록 저장소(예: OSF) 등록은 v0.1 착수 시 결정한다.
+
+- **H1 (PSS, 프로파일 일치 조건)**: Restricted 판정 도구 × restricted-enforce 환경, Baseline 판정 도구 × baseline-enforce 환경에서, Pod 스펙 단일 통제 위반에 대한 정적–런타임 **양성 일치율과 음성 일치율이 모두 0.9 이상**이다. 그러나 다음 범주에서는 **Disagreement Rate가 0.2 이상**이다: (a) 워크로드 리소스의 지연 실패를 정적 판정이 "즉시 거부"와 구분하지 못하는 경우(판정 기준: 리소스 종류별 DF), (b) 네임스페이스 레이블, `enforce-version` 고정, 면제 설정, (c) 정책 버전 의존 통제(Host Probes/Lifecycle Hooks: PSA 검사 최소 버전 v1.34 ✅). (d) `initContainers` 경로.
+  - 기각 조건: 일치 범주에서 양성 또는 음성 일치율의 95% CI 상한이 0.9 미만이면 앞부분을 기각한다. 범주 (a)–(d) 각각에서 D의 95% CI 상한이 0.2 미만이면 해당 범주를 기각한다.
+  - 음성 대조군 비율은 PSS 케이스의 **최소 25%** 로 사전 고정한다(κ 역설 완화).
+- **H2 (NetworkPolicy)**: 정책을 구현하는 실제 CNI들(kindnet/kube-network-policies, Calico, Cilium) 사이에서 같은 정책 집합의 **False-Open Rate 차이가 0.05 이상**인 정책 유형이 하나 이상 있다. 또한 정적 도구의 "NetworkPolicy 존재" 판정은 실제 격리 여부(케이스 단위 FO=0)를 잘 예측하지 못한다(정밀도 < 0.7).
+  - 기각 조건: 모든 정책 유형에서 CNI 간 FO 차이의 95% CI가 [−0.05, 0.05] 안에 있으면 앞부분을 기각한다. 존재 판정의 정밀도 95% CI 하한이 0.7 이상이면 뒷부분을 기각한다.
+  - 정책 미구현 대조군은 가설 검정에 쓰지 않는다. **측정기(프로브) 검증용**이다(FO≈1이 나와야 측정기가 정상).
+- **H3 (RBAC)**: 픽스처(필요 권한 N이 정답으로 있는 경우)에서 rbac.* 변이 중 집계 역할·교차 바인딩·위험 동사(`escalate`, `bind`, `impersonate`, 노드 `proxy`, `secrets` list)를 통한 변이에 대한 정적 도구 재현율이 와일드카드·`cluster-admin` 변이 재현율보다 **0.3 이상 낮다**.
+  - 기각 조건: 두 집단 재현율 차이의 95% CI 상한이 0.3 미만이면 기각한다.
+  - 공개 차트의 EPR_U는 상한 추정치이므로 가설 검정에 쓰지 않는다. 탐색적 분석으로만 보고하고, "EPR_U 상한이 낮다(예: < 0.2)"는 방향의 결론만 낸다.
+- **H4 (values)**: 공개 차트 코퍼스에서 **Values Sensitivity 중앙값이 0.2 이상**이다.
+  - 기각 조건: VS 중앙값의 95% CI 상한이 0.2 미만이면 기각한다.
+
+### 2.2 관련 표준·도구·선행 연구
+
+**표준과 지침**
+
+| 항목 | 내용 | 확인 |
+|---|---|---|
+| Pod Security Standards (PSS) | Privileged / Baseline / Restricted 3단계 프로파일. Baseline 통제: HostProcess, Host Namespaces, Privileged Containers, Capabilities, HostPath Volumes, Host Ports, Host Probes/Lifecycle Hooks(v1.34+), AppArmor, SELinux, `/proc` Mount Type, Seccomp, Sysctls. Restricted 추가 통제: Volume Types, Privilege Escalation, Running as Non-root, Running as Non-root user, Seccomp, Capabilities | ✅ (kubernetes/website `pod-security-standards.md`, main 브랜치, 2026-11-29) |
+| PSA 구현 (`k8s.io/pod-security-admission/policy`) | 통제별 검사 함수. Host Probes 검사 `MinimumVersion: 1.34`. capabilities 비교는 문자열 정확 일치(`"ALL"`, 허용 목록 대문자) | ✅ (kubernetes v1.37.3 소스) |
+| Pod Security Admission (PSA) | v1.25에서 stable. 네임스페이스 레이블로 `enforce`/`audit`/`warn` 모드와 `*-version` 지정. 면제 차원: Usernames, RuntimeClassNames, Namespaces. enforce는 워크로드 리소스가 아니라 Pod에만 적용 | ✅ (`pod-security-admission.md`) |
+| NetworkPolicy | 네트워크 플러그인이 구현. 구현 컨트롤러 없이 만들면 효과 없음. 처리 시점은 API로 알 수 없음, allow 규칙은 격리 규칙보다 늦게 적용될 수 있음. `hostNetwork` Pod 제한, "할 수 없는 것" 목록 | ✅ (`network-policies.md`) |
+| RBAC Good Practices | 최소권한, 특권 토큰 배포 최소화, 주기적 검토. 권한 상승 위험: secrets list, 워크로드 생성, PV 생성, 노드 `proxy`, `escalate`, `bind`, `impersonate`, CSR, TokenRequest, 어드미션 웹훅 제어, 네임스페이스 수정 | ✅ (`rbac-good-practices.md`) |
+| SelfSubjectRulesReview 한계 | 결과가 인가 모드에 따라 불완전할 수 있고, 외부 시스템의 인가 결정에 쓰지 말 것. SubjectAccessReview/LocalSubjectAccessReview가 올바른 방법 | ✅ (`k8s.io/api/authorization/v1/types.go` 주석, v1.37.3) |
+| AdminNetworkPolicy (network-policy-api) | 클러스터 관리자 수준 정책 API(SIG Network). Apache-2.0 | ✅ (저장소). v1.0 이후 검토 |
+| NSA/CISA Kubernetes Hardening Guidance | v1.2, 2022-08(파일명 20220829). v1.0(2021-08), v1.1(2022-03) 이력 | 🔎 (공식 PDF 경로는 검색으로 확인. 자동 내려받기가 막혀 본문 대조 못 함) |
+| CIS Kubernetes Benchmark | CIS 공식 페이지 목록상 최신 **2.0.1** 🔎. kube-bench main 브랜치의 `cfg/cis-2.0`(2026-08-18 추가, 미릴리스)과 번호 계열이 맞는다 ✅. 2.1.0은 제3자 블로그 한 곳만의 주장이라 채택하지 않는다 | 🔎 (버전 번호). PDF는 등록 후 내려받음 |
+| CIS Benchmark 라이선스 | PDF판은 **CC BY-NC-SA 4.0** | 🔎 (CIS Non-Member 이용약관 검색 결과) |
+| CIS 조항 번호 | 원문 대조 전에는 쓰지 않는다. 대응표를 만들 경우 조항 ID와 CIS 링크만 둔다(§3.3) | ⚠️ 미확인 |
+
+**도구 (모두 공개 저장소, 작성일 최신 안정 릴리스)**
+
+| 도구 | 역할 | 라이선스 | 최신 릴리스 | 확인 |
+|---|---|---|---|---|
+| kind | 로컬 클러스터 | Apache-2.0 | v0.33.0 (2026-08-26), 기본 노드 `kindest/node:v1.37.0`, 사전 빌드 v1.37.0/v1.36.4/v1.35.8/v1.34.11 | ✅ |
+| Kubernetes | 대상 플랫폼 | Apache-2.0 | v1.37.3 (2026-11-25) | ✅ |
+| Helm | 차트 렌더링·설치 | Apache-2.0 | **v4.3.2** (2026-11-13). 3.x 계열도 유지보수 중(v3.22.1, 2026-10-15) | ✅ |
+| helm-unittest | 템플릿 단위 테스트 | MIT | v1.3.0 | ✅ (Helm 4 호환성 ⚠️ 미확인) |
+| chart-testing (ct) | 차트 lint/설치 테스트 | Apache-2.0 | v3.15.0 | ✅ (Helm 4 호환성 ⚠️ 미확인) |
+| Kyverno | 어드미션 정책 + 오프라인 CLI | Apache-2.0 | v1.20.0. `k8s.io/pod-security-admission`을 의존성으로 포함하고 Kyverno 포크로 replace | ✅ (`go.mod` v1.20.0) |
+| kyverno/policies | 공개 정책 라이브러리. `pod-security-vpol/{baseline,restricted}`(통제별 정책), `psa-mpol` 등 | Apache-2.0 | (커밋 고정) | ✅ (디렉터리). CLI 오프라인 적용 방식 ⚠️ 미확인 |
+| Kyverno Chainsaw | 선언형 e2e 테스트 러너 | Apache-2.0 | v0.2.15 | ✅ |
+| Conftest | Rego 기반 설정 테스트 | Apache-2.0 (LICENSE 원문. API는 NOASSERTION) | v0.71.1 | ✅ |
+| OPA | Rego 엔진 | Apache-2.0 | v1.23.0 | ✅ |
+| Gatekeeper | OPA 어드미션(비교 대상, v0.5+) | Apache-2.0 | v3.23.1 | ✅ |
+| kube-score | 정적 분석 | MIT | v1.20.0 (2025-04-28, 활동 적음) | ✅ |
+| kubeconform | 스키마 검증(보안 판정 없음 → 영(null) 기준선) | Apache-2.0 | v0.8.0 | ✅ |
+| kube-linter | 정적 분석 | Apache-2.0 | v0.8.3 | ✅ |
+| Polaris | 정적 분석 | Apache-2.0 | v10.2.7 | ✅ |
+| Checkov | 정적 분석 | Apache-2.0 | 3.4.11 | ✅ |
+| Trivy (config) | 정적 분석 | Apache-2.0 | v0.76.2 | ✅ |
+| Kubescape | 정적 분석(프레임워크: NSA, CIS 등) | Apache-2.0 | v4.0.21 | ✅ |
+| kubesec | 정적 분석 | Apache-2.0 | v2.15.0 | ✅ |
+| kube-bench | 노드/컨트롤 플레인 CIS 점검(범위 밖, 참고) | Apache-2.0 | v0.16.0(2026-08-05): `cfg/`는 `cis-1.12`까지, K8s 1.34 → `cis-1.12`. main 브랜치(미릴리스): `cis-2.0` 추가, 1.34/1.35 → `cis-2.0`, 1.36+ 대응 없음 | ✅ |
+| kind 기본 CNI (kindnetd) | kind 저장소 `images/kindnetd`에서 빌드한 이미지. kind v0.33.0은 `docker.io/kindest/kindnetd:v20260820-69b56db7`를 쓰고, 이 빌드의 `go.mod`는 `sigs.k8s.io/kube-network-policies v1.0.1-0.20260528073847-f67f0fb35e2b`(의사 버전)를 포함 | Apache-2.0 | 노드 이미지 digest로 함께 고정 | ✅ (kind v0.33.0 `const_cni.go`, `images/kindnetd/go.mod`). 별도 저장소 `kubernetes-sigs/kindnet`(v1.0.3)은 kind 기본 CNI가 아님 |
+| kube-network-policies | NetworkPolicy 구현 라이브러리. kind v0.24.0부터 kindnetd에 내장 | Apache-2.0 | 위 의사 버전(kind v0.33.0 기준) | ✅ |
+| Calico | CNI 변형 | Apache-2.0 | v3.33.1 | ✅ |
+| Cilium | CNI 변형 | Apache-2.0 | v1.20.5 | ✅ |
+| agnhost | 프로브용 테스트 이미지(`connect`, `serve-hostname`, `netexec` 하위 명령) | Apache-2.0 (kubernetes 저장소 소스) | 소스 `VERSION` 2.66.1(v1.37.3 기준) | ✅ (소스). 레지스트리 게시 태그·digest ⚠️ 미확인 |
+| Cyclonus (`mattfenwick/cyclonus`) | NetworkPolicy 연결성 행렬 테스트(참고) | MIT | 마지막 푸시 2024-07 | ✅ |
+| audit2rbac | 감사 로그 → 필요 권한 추출 | Apache-2.0 (LICENSE 원문) | 마지막 푸시 2023-02 | ✅ |
+| rbac-tool, kubectl-who-can | RBAC 분석 | Apache-2.0 | 2025-02 / 2024-07 | ✅ |
+| KubiScan | RBAC 위험 분석 | GPL-3.0 | — | ✅. 코드 포함 금지, 선택적 외부 실행만 |
+| kwok | 가짜 노드(대규모 시뮬레이션, v1.0 이후 검토) | Apache-2.0 | — | ✅ |
+
+**선행 연구**
+
+| 연구 | 요지 | 확인 |
+|---|---|---|
+| Rahman, Shamim, Bose, Pandita, "Security Misconfigurations in Open Source Kubernetes Manifests: An Empirical Study", ACM TOSEM 2023, DOI 10.1145/3579639 | 92개 저장소, 2,039개 매니페스트. 11개 오설정 범주. 정적 도구 SLI-KUBE | ✅ 서지(Crossref), 🔎 요지 |
+| Minna, Massacci, Tuma, "Analyzing and mitigating (with LLMs) the security misconfigurations of Helm charts from Artifact Hub", Empirical Software Engineering 2025, DOI 10.1007/s10664-025-10688-0 (arXiv:2403.09537) | Artifact Hub 차트에 여러 정적 분석기를 돌려 도구 간 공통·고유 탐지 비교, LLM 수정 평가 | ✅ 서지(Crossref), 🔎 요지 |
+| Minna, Blaise, Massacci, Tuma, "Automated Security Repair for Helm Charts", ICSE 2024 Companion, DOI 10.1145/3639478.3643534 | 상위 60개 차트, 7개 분석기. 자동 수정이 **애플리케이션 기능을 깨는지** 차트별 기능 프로파일로 확인(배포 기반 동적 단계 있음). 도구 버그·불일치 보고 | ✅ 서지(Crossref), 초록(Semantic Scholar) |
+| Krieger, Gierlinger, Shaikh, Kahlhofer, "A Comparison of Kubernetes Compliance Standards and Configuration Scanners", arXiv:2606.24438 (2026-06) | 지침 8종 비교로 79개 권고 벤치마크 구성, 정적 스캐너 10종의 커버리지·점수 불일치 측정 | ✅ 초록(arXiv). 본문 미독 |
+| Bufalino, Martin-Navarro, Di Francesco, Aura, "Inside Job: Defending Kubernetes Clusters Against Network Misconfigurations", arXiv:2506.21134 (2025-06) | 287개 오픈소스 애플리케이션의 네트워크 오설정(횡적 이동 관점) 634건, 책임 있는 공개 | ✅ 초록(arXiv). 측정 방법(정적/동적) 미독 |
+| Cesarano, Natella, "KubeFence: Security Hardening of the Kubernetes Attack Surface", arXiv:2504.11126 (2025-04) | Operator 설정을 분석해 RBAC보다 세밀한 API 요청 필터링 | ✅ 초록(arXiv) |
+| Ghorab, Abdel Latif, Saied, "Kubernetes Misconfigurations in the Wild: Taxonomy, Evolution, and Automated Repair with Large Language Models", arXiv:2609.27030 (2026-09) | Stack Overflow 이슈 2,662건 기반 분류, LLM 수정 + 스키마 검증 프레임워크 | ✅ 초록(arXiv) |
+
+**본 연구의 차별점**: Minna et al.(ICSE 2024)의 동적 단계는 **수정 후 기능 회귀 확인**이고, Krieger et al.(2026)은 지침·스캐너의 **정적 커버리지**를 비교한다. 본 연구는 (1) 구성상 정답(§5)으로 정적 도구를 채점하고, (2) 같은 케이스를 집행 지점별로 배포해 **보안 통제가 실제로 집행되는지**를 관찰하며, (3) 두 판정의 차이를 유형화한다. 이 차별점은 위 연구들의 본문을 읽은 뒤 v0.1 문헌 조사에서 다시 확인한다(특히 Bufalino et al.의 측정 방법).
+
+## 3. 범위와 비범위
+
+### 3.1 범위 (In scope)
+
+- **통제 영역 3개**
+  - **PSS**: Baseline, Restricted 전 통제(§2.2 목록). Linux 노드 기준. 경로는 `containers`, `initContainers`, Pod 수준 `securityContext`.
+  - **NetworkPolicy**: `networking.k8s.io/v1` NetworkPolicy. ingress/egress, podSelector, namespaceSelector, ipBlock, 포트/포트 범위(`endPort`), 기본 거부 패턴.
+  - **RBAC**: Role/ClusterRole/RoleBinding/ClusterRoleBinding, ServiceAccount, `automountServiceAccountToken`, 집계 ClusterRole. resource 규칙만 다루고 `resourceNames`와 `nonResourceURLs`는 v0.3 범위 밖(§5.6).
+- **대상**: (a) 본 프로젝트가 작성하는 **합성 픽스처 차트**(주 데이터, §4.2), (b) 라이선스가 허용하는 **공개 차트 코퍼스**(외적 타당성, v0.3+).
+- **정적 도구**: §2.2 표의 정적 분석기와 정책 엔진의 오프라인 모드(Kyverno CLI, Conftest).
+- **런타임 환경**: kind 클러스터. 집행 지점은 PSA(내장), Kyverno 어드미션(선택 구성), CNI(NetworkPolicy), API 서버 인가(RBAC). API 객체 검증은 집행 지점이 아니라 **유효성 게이트**로 다룬다(§5.2).
+- **평가**: 결정론적 채점기. 정답은 구성(construction)으로 정의한다.
+
+### 3.2 비범위 (Out of scope)
+
+- 노드·컨트롤 플레인 구성 점검(kubelet 플래그, etcd 암호화 등). kube-bench 영역이다.
+- 이미지 취약점 스캔(CVE), 공급망(서명, SBOM).
+- 런타임 위협 탐지(Falco 등 시스템 호출 감시), 컨테이너 탈출 공격의 실제 수행.
+- 관리형 클라우드 클러스터(EKS/GKE/AKS)와 그 고유 정책.
+- Windows 노드 전용 통제(HostProcess는 정적 판정만, 런타임은 측정하지 않음).
+- **`ephemeralContainers` 경로의 Helm 차트 테스트**: Pod 생성 시에도, Pod 템플릿에서도 API 검증이 금지한다 ✅. Helm으로는 만들 수 없으므로 차트 실험에서 뺀다. `kubectl debug`(ephemeralcontainers 서브리소스) 경로는 v0.5의 별도 실험 후보로 둔다.
+- AdminNetworkPolicy, Cilium/Calico 고유 CRD 정책(v1.0 이후 검토).
+- LLM 기반 도구 평가(현재 범위에 없음. 추가 시 §11.2의 오염 대책을 먼저 적용).
+- 운영용 정책 번들 제공. 본 저장소의 정책은 실험 기준선일 뿐이다.
+- 실제 기업·개인 클러스터, 비공개 차트, 실데이터(실제 시크릿, 실제 사용자 정보).
+
+### 3.3 클린룸 원칙
+
+- 공개 표준(Kubernetes 문서·소스, PSS, NSA/CISA 지침, CIS 공개판), 공개 도구, 공개 차트, 일반 지식만 사용한다.
+- 특정 조직의 내부 정책, 비공개 차트, 비공개 코드는 참조하지 않는다. CONTRIBUTING(v0.1)에 같은 원칙을 명시하고 기여자에게 확인을 받는다.
+- CIS Benchmark 본문(CC BY-NC-SA 4.0 🔎)은 저장소에 복사하지 않는다. 대응표를 만들면 **조항 ID와 CIS 원문 링크만** 두고 제목과 본문은 쓰지 않는다. 제목까지 필요해지면 대응표를 CC BY-NC-SA 파일로 분리하고 README에 그 사실을 적는다 ⚖️.
+
+## 4. 대상 데이터와 라이선스
+
+### 4.1 원칙
+
+이 연구의 "데이터"는 로그가 아니라 **테스트 케이스(차트 + values + 기대 결과)** 다. 주 데이터는 본 프로젝트가 직접 만든다. 외부 차트는 외적 타당성 확인에만 쓴다.
+
+### 4.2 합성 픽스처 차트 (주 데이터, MIT)
+
+- 통제 영역마다 **준수 기준 차트(base)를 3–5개** 둔다. 워크로드 형태(단일 컨테이너 웹 서비스, init 컨테이너가 있는 작업, 사이드카가 있는 서비스, 볼륨을 쓰는 상태 저장 서비스 등)를 다르게 해 클러스터 단위 통계(§6.6)가 가능하게 한다.
+- PSS 기준 차트는 **프로파일별로 따로** 둔다: `baseline-base`(Baseline 준수, Restricted 일부 미준수)와 `restricted-base`(Restricted 준수). Baseline 통제 변이는 두 기준 차트에 모두 적용하고, Restricted 추가 통제 변이는 `restricted-base`에만 적용한다(§5.2).
+- NetworkPolicy 기준 차트는 기본 거부 + 필요한 허용 규칙, RBAC 기준 차트는 사양에 적힌 필요 권한 N(§5.6)만 부여한다.
+- 이미지는 공개 테스트 이미지 agnhost(소스 버전 2.66.1 ✅)를 digest로 고정해 쓴다. ⚠️ 미확인: `registry.k8s.io`에 게시된 태그와 digest. v0.1에서 확인한다.
+- 모든 픽스처는 본 프로젝트 저작물이므로 MIT로 배포한다.
+
+### 4.3 공개 차트 코퍼스 (v0.3+, 외적 타당성)
+
+**선정 기준**: (1) 차트 라이선스가 OSI 승인 라이선스로 확인됨, (2) **기본 values의 모든 이미지를 인증 없이 받을 수 있음**(런타임 코퍼스 조건. 못 받으면 정적 전용으로 분류), (3) 차트 버전·digest 고정 가능.
+
+| 출처 | 라이선스 | 확인 | 처리 |
+|---|---|---|---|
+| `prometheus-community/helm-charts` | Apache-2.0 | ✅ | 커밋 SHA + 차트 버전 고정, `fetch`로 로컬 내려받기. 런타임 코퍼스 후보(이미지 조건은 차트별 확인) |
+| `bitnami/charts` | Apache-2.0 (LICENSE.md의 SPDX 표기, Broadcom 저작권 표시. 패키지 안 제3자 구성요소는 별도) | ✅ | **정적 분석 전용이 기본.** 근거(✅ Docker Hub API, 2026-11-29): `docker.io/bitnami/postgresql`에는 `latest` 계열 태그만 있고, 차트 기본값 `bitnami/postgresql:17.6.0-debian-12-r4`는 없다. 이전 이미지는 `docker.io/bitnamilegacy`(저장소 339개, 마지막 갱신 2025-08 무렵)에 있다. `legacybitnami` 네임스페이스는 비어 있다. Broadcom의 2025-08-28 이후 공개 카탈로그 정리 일정 보도 🔎. legacy 이미지로 바꿔 런타임에 쓰는 경우 대체 사실, 지원 중단 상태, digest를 기록하고 결과를 따로 표시한다 |
+| Artifact Hub 상위 차트 | 차트마다 다름 | ⚠️ 차트별 확인 | 위 선정 기준을 통과한 차트만 포함. 목록과 라이선스, 정적/런타임 분류를 `specs/corpus/*.yaml`에 기록 |
+
+- 외부 차트는 **재배포하지 않는다**. 차트 이름, 버전, 다이제스트, values 파일(본 프로젝트 작성)만 저장소에 둔다.
+- 외부 차트에는 구성상 정답이 없다. 정적 판정과 런타임 관찰의 **일치도(RQ3)**, **RBAC 과잉 권한 상한(RQ4)**, **Values Sensitivity(H4)** 만 측정하고, 정밀도/재현율(RQ1)은 측정하지 않는다.
+
+### 4.4 라이선스 준수 정책
+
+1. 외부 도구는 **수정 없이 바이너리나 컨테이너 이미지로 실행**한다. 소스를 저장소에 복사하지 않는다.
+2. GPL-3.0 도구(KubiScan)는 선택 사항이며, 별도 프로세스로만 실행하고 결과 JSON만 수집한다 ⚖️(일반적 해석상 별도 프로그램 실행은 파생물이 아님).
+3. kyverno/policies(Apache-2.0)의 정책은 **원칙적으로 복사하지 않고** 고정 커밋을 참조해 실행 시 내려받는다. 복사가 필요하면 원 저작권 표시와 라이선스 문구를 유지한다.
+4. CIS 본문은 포함하지 않는다(§3.3). NSA/CISA 지침의 저작권 상태는 ⚠️ 미확인이며(지침 안의 "Copyright recognition" 절은 Kubernetes 문서의 CC BY 4.0 표시로 보인다 🔎), 인용은 짧게 하고 링크로 참조한다.
+5. `NOTICE`와 `third_party/LICENSES/`(v0.1)에 위 내용을 모은다.
+
+## 5. 정답(Ground Truth) 구성
+
+### 5.1 기준 차트
+
+§4.2 참조. 기준 차트 자체가 (1) 유효성 게이트를 통과하고, (2) 해당 프로파일 enforce 환경에서 거부되지 않으며, (3) NetworkPolicy 기준 차트의 관찰 행렬이 정답 행렬과 일치함을 v0.1 첫 실행에서 확인한다. 실패하면 기준 차트를 고친다.
+
+### 5.2 변이와 유효성 게이트
+
+```
+base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변경 aux(m))──▶ mutant t
+      └─▶ 유효성 게이트: PSA·어드미션 없는 네임스페이스에서 kubectl apply --dry-run=server 통과?
+             ├─ 통과 → 테스트 케이스로 채택
+             └─ 실패 → 채택하지 않음. 연산자 정의를 고치거나 "검증 거부 사례"로 기록
+```
+
+- **변이 연산자 m**은 목표 통제 c_target 하나를 위반하도록 만든다. 예:
+  - PSS: `pss.privileged`, `pss.hostPath`, `pss.hostNamespaces.{hostPID,hostIPC,hostNetwork}`, `pss.hostPort`, `pss.capabilities.add.NET_RAW`, `pss.seccomp.unconfined`, `pss.runAsNonRoot.unset`, `pss.runAsUser.zero`, `pss.allowPrivilegeEscalation.unset`, `pss.volumeType.hostPath`, `pss.sysctl.unsafe`, `pss.hostProbe.host`, `pss.selinux.type`, `pss.apparmor.unconfined`
+  - 경로 변형: `containers`, `initContainers`, Pod 수준 `securityContext`(해당 통제가 Pod 수준 필드를 가질 때)
+  - 리소스 변형: Pod, Deployment, StatefulSet, DaemonSet, Job, CronJob
+  - NetworkPolicy: `np.missingDefaultDeny`, `np.overbroadNamespaceSelector`(`{}`), `np.ipBlockAll`(`0.0.0.0/0`), `np.wrongPortName`, `np.egressUnrestricted`
+  - RBAC: `rbac.wildcardVerb`, `rbac.wildcardResource`, `rbac.secretsList`, `rbac.escalate`, `rbac.bind`, `rbac.impersonate`, `rbac.nodesProxy`, `rbac.clusterRoleBindingInsteadOfRoleBinding`, `rbac.aggregatedRole`, `rbac.automountToken`
+- **보조 변경 aux(m)**: API 검증이 요구하는 동반 변경을 연산자 정의에 포함하고 케이스 YAML에 기록한다. 확인된 제약(✅ kubernetes v1.37.3 `pkg/apis/core/validation/validation.go`):
+  - `privileged: true`와 `allowPrivilegeEscalation: false`는 함께 쓸 수 없다 → `pss.privileged`는 `allowPrivilegeEscalation`을 제거한다. 그 결과 `restricted-base`에서는 Privilege Escalation 통제도 함께 위반된다. 이것은 §5.3의 다중 레이블로 기록한다.
+  - `capabilities.add`에 `CAP_SYS_ADMIN`과 `allowPrivilegeEscalation: false`는 함께 쓸 수 없다(옵션에 따라 다름).
+  - `procMount: Unmasked`는 `hostUsers: false`를 요구하고, `hostUsers: false`는 hostNetwork/hostPID/hostIPC를 금지한다 → `pss.procMount.unmasked`는 `hostUsers: false`를 함께 설정한다. ⚠️ 미확인: kind 노드에서 사용자 네임스페이스(user namespaces) Pod가 실제로 실행되는지. 실행되지 않으면 이 연산자는 "정적 + 어드미션 판정까지만" 측정하고 Pod 실행 결과는 제외 표시한다.
+  - Pod 템플릿의 `ephemeralContainers`와 Pod 생성 시 `ephemeralContainers`는 금지된다 → 연산자에서 제외(§3.2).
+- **동치 변이**: PSS 정의상 판정이 같은 표현만 동치로 본다. 예: `runAsNonRoot: true`를 Pod 수준에 두는 경우와 모든 컨테이너 수준에 두는 경우(PSS 표에 두 경로가 모두 허용 경로로 있음 ✅).
+- **표기 변이(정답이 바뀌는 변이)**: PSA는 capabilities를 문자열 정확 일치로 비교한다 ✅(`"ALL"`, 허용 목록 대문자). 따라서 `drop: ["all"]`(소문자)은 Restricted Capabilities **위반**이고, `add: ["net_raw"]`는 Baseline 허용 목록에 없으므로 **위반**이다. 이런 변이는 도구가 대소문자를 정규화해 "통과"로 판정하는지 보는 별도 범주로 둔다.
+- **음성 대조군**: 위반이 아닌데 위반처럼 보이는 변이(예: `allowPrivilegeEscalation: false` 명시, `NET_BIND_SERVICE`만 추가, `seccompProfile: RuntimeDefault` 명시). PSS 케이스의 최소 25%(§2.1 H1).
+
+### 5.3 정답 표기: (케이스, 통제, 프로파일) 단위
+
+정답을 케이스 하나의 이진값이 아니라 **통제별 레이블 벡터**로 둔다.
+
+- 통제 집합 C(영역별), 프로파일 p ∈ {baseline, restricted}. PSS 통제 c는 소속 프로파일 집합 prof(c)를 갖는다(Baseline 통제는 두 프로파일 모두에 속하고, Restricted 추가 통제는 restricted에만 속함).
+- **y(t, c) ∈ {violate, comply}**: 케이스 t가 통제 c를 위반하는가. 기준 차트의 레이블에서 m과 aux(m)의 효과를 반영해 계산하고, 사람이 검토한다. 한 케이스가 여러 통제를 위반할 수 있다(예: `restricted-base` + `pss.privileged`).
+- **y(t, p) ∈ {violate, comply}**: 프로파일 단위 정답. y(t, p) = violate ⇔ ∃c ∈ C_p : y(t, c) = violate.
+- **기대 런타임 결과 y_rt(t, e) ∈ {deny, deferred-deny, allow}**: 환경 e(집행 프로파일 p_e, 모드, 버전 고정, 어드미션, CNI)에서의 기대 결과. 문서 조항 근거와 함께 사전에 기록한다(예: Deployment + restricted enforce + Restricted 위반 → deferred-deny).
+- 케이스 YAML(`specs/cases/*.yaml`)의 필드: `base`, `operator`, `aux_changes`, `labels: {control: violate|comply}`, `validity: {dry_run_server: pass|fail, message}`, `expected_runtime: {env: result}`, `evidence: [링크]`.
+
+### 5.4 정답 검증
+
+- 첫 런타임 실행에서 기대와 관찰이 다르면 바로 "도구 오류"로 보지 않고 **조정(adjudication) 기록**을 남긴다: (a) 기대 결과를 잘못 적음 → 정답 수정, (b) 플랫폼 동작이 문서와 다름 → 발견으로 보고.
+- 정답(케이스 YAML과 기대 결과)은 **참조 Rego나 도구 매핑표보다 먼저 커밋**한다(§7.2, §11.2 순환성).
+- 두 번째 검토자가 변이 연산자 정의와 기대 결과를 독립 검토한다. 1인 프로젝트이므로 v0.1 DoD에 "외부 검토자 1인의 검토 기록"을 넣고, v0.4에 독립 작성자 2인의 일치도를 측정한다(목표 κ ≥ 0.8, PABAK과 함께 보고).
+
+### 5.5 NetworkPolicy 정답: 연결성 행렬
+
+- 픽스처는 네임스페이스 2–3개, agnhost 프로브 Pod 여러 개(`serve-hostname`/`netexec` 서버, `connect` 클라이언트 ✅ 하위 명령 존재)로 구성한다.
+- 정답 = **기대 연결성 행렬** M*(src, dst, port, proto) ∈ {allow, deny}. NetworkPolicy 의미론(Kubernetes 문서의 선택자 규칙, 기본 격리 규칙)으로 계산하는 **참조 평가기**를 본 프로젝트가 작성하고, 손으로 계산한 소형 사례로 검증한다.
+- `hostNetwork` Pod, 이미 열린 연결, 노드 로컬 트래픽처럼 문서가 "구현마다 다를 수 있음"으로 둔 셀은 **미정(undefined)** 으로 표시하고 채점에서 제외한 뒤 따로 보고한다.
+- **측정 순서(고정)**: (1) 서버·클라이언트 Pod 생성 전에 NetworkPolicy 적용, (2) 준비 확인: 기대 deny 셀 하나가 막히고 **기대 allow 셀 하나가 열릴 때까지** 대기(문서상 allow 규칙은 격리 규칙보다 늦게 적용될 수 있음 ✅), 제한 시간 초과 시 error, (3) 전체 행렬 측정. 정책보다 먼저 만든 Pod로 측정하지 않는다(처리 전 Pod는 보호 없이 시작될 수 있음 ✅).
+
+### 5.6 RBAC 정답: 필요 권한 집합과 부여 권한 집합
+
+- **원소 공간 Ω_RBAC**: 클러스터 API discovery로 얻은 (group, resource, subresource) 전체 × 표준 verb 8종(get, list, watch, create, update, patch, delete, deletecollection) × 특수 verb(escalate, bind, impersonate, approve 등 해당 리소스에 의미가 있는 것) × 네임스페이스(케이스 네임스페이스, 다른 테스트 네임스페이스 1개, 클러스터 범위). 와일드카드는 이 공간에서 펼쳐진 원소로만 센다. 공간 크기 |Ω_RBAC|를 함께 보고한다.
+- **필요 권한 집합 N ⊆ Ω_RBAC**: 픽스처 워크로드마다 사양으로 적는다(예: 자기 네임스페이스의 ConfigMap get/watch).
+- **부여 권한 집합 G ⊆ Ω_RBAC**: 원소마다 **SubjectAccessReview**로 판정한 집합. SelfSubjectRulesReview(`kubectl auth can-i --list`)는 결과가 불완전할 수 있고 인가 결정에 쓰지 말라고 API가 명시하므로 ✅ 보조 확인용으로만 쓴다.
+- **정적 부여 권한 G_static**: 매니페스트의 Role/Binding만으로 계산한 집합(집계·외부 바인딩 무시).
+- **관찰 사용 권한 U**(공개 차트): 감사 로그(kind API 서버 감사 정책 활성화)에서 audit2rbac로 추출. 실행한 시나리오에 따라 과소 추정될 수 있다(§11.2).
+- 범위 밖(v0.3): `resourceNames`로 제한된 규칙, `nonResourceURLs`. 해당 규칙이 있으면 원소 공간 밖으로 기록하고 별도 집계한다.
+
+## 6. 평가 지표 정의
+
+표기: 테스트 케이스 집합 T, 통제 c, 프로파일 p, 정적 도구 k, 런타임 환경 e.
+
+- **도구 매핑표**: map_k(c) = 도구 k의 규칙 중 통제 c에 대응하는 규칙 집합(`specs/tools/<tool>.yaml`, 문서 링크 포함, 다대다 허용). scope(k) = {c : map_k(c) ≠ ∅}.
+- **정적 판정**: s_k(t, c) = flag ⇔ map_k(c)의 규칙 중 하나라도 t에서 발화. c ∉ scope(k)이면 s_k(t, c) = unsupported.
+- **매핑 밖 발화**: 어떤 통제에도 대응하지 않는 규칙(리소스 제한 등)의 발화는 채점에서 빼고 "범위 밖 발화"로 따로 집계한다.
+- **기준선 잡음**: 각 도구를 기준 차트 b에 먼저 실행해 발화한 규칙 집합 Noise_k(b)를 기록한다. 기준 차트에서 이미 발화한 통제 대응 규칙은 기준 차트 결함 신호이므로 기준 차트를 고친다(§5.1). 고칠 수 없는 경우(도구가 PSS와 다른 기준을 씀) 그 (k, c) 쌍을 "기준 불일치"로 표시하고 해당 쌍의 FP 계산에서 제외한다.
+- **런타임 관찰**: r_e(t) ∈ {deny, deferred-deny, allow, invalid, error}. deny/deferred-deny는 **거부 원인** reason(t) ∈ {psa, kyverno, gatekeeper, other-admission}을 함께 기록한다(§7.4). invalid는 API 객체 검증 거부(유효성 게이트를 통과한 케이스에서는 원칙적으로 나오지 않아야 하며, 나오면 조정 대상).
+
+모든 비율 지표는 **분모가 0이면 N/A**로 보고하고 평균에 넣지 않는다.
+
+### 6.1 정적 정확도 (RQ1)
+
+- **Control Coverage**: Cov_k = |scope(k)| / |C|
+- **(케이스, 통제) 단위 혼동 행렬**: 쌍 집합 P_k = {(t, c) : c ∈ scope(k), (k, c)가 기준 불일치가 아님}.
+
+  TP_k = |{(t,c) ∈ P_k : y(t,c)=violate ∧ s_k(t,c)=flag}|
+  FP_k = |{(t,c) ∈ P_k : y(t,c)=comply ∧ s_k(t,c)=flag}|
+  FN_k = |{(t,c) ∈ P_k : y(t,c)=violate ∧ s_k(t,c)=pass}|
+
+  FP는 (a) 음성 대조군 케이스, (b) 변이 케이스에서 위반되지 않은 다른 통제 c′ 두 출처에서 생기며, 출처별로도 보고한다.
+
+  P_k = TP_k / (TP_k + FP_k),  R_k = TP_k / (TP_k + FN_k),  F1_k = 2·P_k·R_k / (P_k + R_k)
+
+- **End-to-end Recall**: scope 밖 통제까지 분모에 넣은 재현율 R_k^all = TP_k / |{(t,c) : y(t,c)=violate}|.
+- **프로파일 단위 판정**: ŝ_k(t, p) = 1 ⇔ ∃c ∈ C_p ∩ scope(k) : s_k(t,c)=flag. RQ3 비교에 쓴다.
+- **Path Robustness**: 같은 위반의 경로·리소스 변형 그룹 g에 대해 Rob_k = |{g : ∀t∈g, s_k(t, c_target)=flag}| / |G|.
+- **표기 변이 정확도**: §5.2 표기 변이에서 PSA 정의대로 위반을 flag한 비율.
+- 통제별, 리소스 종류별, 경로별, 기준 차트별로 분해해 보고한다.
+
+### 6.2 런타임 집행 (RQ2)
+
+- **Enforcement Rate**: E_e = |{t : y(t, p_e)=violate ∧ r_e(t) ∈ {deny, deferred-deny}}| / |{t : y(t, p_e)=violate ∧ r_e(t) ≠ invalid, error}|
+- **Deferred Failure Rate**: DF_e = |{t : r_e(t)=deferred-deny}| / |{t : r_e(t) ∈ {deny, deferred-deny}}|. 리소스 종류별로 보고한다.
+- **Invalid Rate**: 유효성 게이트를 통과한 케이스 중 런타임에서 invalid가 나온 비율(0이어야 정상. 0이 아니면 게이트 결함).
+- **Runtime Expectation Accuracy**: 관찰이 사전 기대 y_rt와 일치한 비율. 불일치는 §5.4 조정 대상.
+- **NetworkPolicy Matrix Accuracy**: 정답 행렬 M*에서 정의된 셀 집합 Ω에 대해 MA_e = |{ω ∈ Ω : M_e(ω) = M*(ω)}| / |Ω|
+- **False-Open Rate**: FO_e = |{ω : M*(ω)=deny ∧ M_e(ω)=allow}| / |{ω : M*(ω)=deny}|
+- **False-Closed Rate**: FC_e = |{ω : M*(ω)=allow ∧ M_e(ω)=deny}| / |{ω : M*(ω)=allow}|
+- **Flakiness**: 같은 케이스를 반복했을 때 결과가 하나라도 다른 케이스 비율(반복 수는 §7.5).
+
+### 6.3 정적–런타임 차이 (RQ3)
+
+**비교 집합**: T_{k,e} = {t : r_e(t) ∉ {invalid, error}, 그리고 프로파일 일치 조건 p_k = p_e}. p_k는 도구 k의 판정 기준 프로파일이다(도구 설정이나 매핑표로 정함. 둘 다 아니면 ŝ_k(t, p_e)를 써서 p_e 기준 통제만 본다). **주 분석은 프로파일이 일치하는 조합과 정책 엔진 기준선(§7.2-4)으로 한정**한다. 프로파일이 다른 조합(예: Restricted 위반 × baseline-enforce)에서 생기는 "설계상 공백"은 지표가 아니라 설정의 귀결이므로 별도 표로만 보고한다.
+
+ŝ = ŝ_k(t, p_e), r̂ = 1 if r_e(t) ∈ {deny, deferred-deny} else 0.
+
+- **Disagreement Rate**: D_{k,e} = |{t ∈ T_{k,e} : ŝ ≠ r̂}| / |T_{k,e}|
+- **Static Blind-Spot Rate** (정적은 통과, 런타임은 거부): BS_{k,e} = |{t : ŝ=0 ∧ r̂=1}| / |{t : r̂=1}|. invalid가 분모에서 빠지므로 검증 오류는 섞이지 않는다.
+- **Enforcement-Gap Rate** (정적은 위반 표시, 런타임은 허용): EG_{k,e} = |{t : ŝ=1 ∧ r̂=0}| / |{t : ŝ=1}|. 하위 유형: (b) **설정 공백**(레이블·면제·버전 고정 때문에 작동하지 않음), (c) **구현 공백**(문서상 막혀야 하는데 안 막힘), (d) **도구 오탐**(y(t, p_e)=comply).
+- **일치도**: Cohen's κ = (p_o − p_e) / (1 − p_e)와 함께 **PABAK = 2·p_o − 1**, **양성 일치율 PA = 2a / (2a + b + c)**, **음성 일치율 NA = 2d / (2d + b + c)**를 보고한다(a, d = 일치 셀, b, c = 불일치 셀). 정답이 위반 쪽으로 치우친 설계에서 κ만 보면 불안정하기 때문이다(κ 역설, 일반 통계 지식 ⚠️ 원문 미확인).
+- **Feedback Latency**: 케이스당 정적 판정 시간과 런타임 판정 시간(클러스터 준비 제외, 배포~판정).
+
+### 6.4 최소권한 (RQ4)
+
+- **Excess Privilege Ratio**: EPR = |G ∖ N| / |G| (픽스처, Ω_RBAC 원소 기준). 공개 차트는 EPR_U = |G ∖ U| / |G| (상한 추정치, 탐색적).
+- **Risky Grant Count**: |G ∩ Risky|. Risky = RBAC Good Practices의 권한 상승 위험 항목(§2.2)을 Ω_RBAC 원소로 옮긴 집합(`specs/rbac/risky.yaml`, 문서 근거 포함).
+- **Risky-Verb Detection Recall**: rbac.* 변이 중 정적 도구 k가 대응 통제를 flag한 비율(§6.1 방식). H3의 두 집단(집계·교차 바인딩·위험 동사 / 와일드카드·cluster-admin)으로 나눠 보고한다.
+- **Effective-vs-Declared Gap**: |G ∖ G_static| / |G|.
+
+### 6.5 민감도 (RQ5)
+
+- 조건(PSA 정책 버전 v_psa, 클러스터 버전 v_k8s, CNI n, values 조합 θ)별 위 지표를 계산하고 차이 Δ를 보고한다.
+- **Values Sensitivity** (차트 단위): VS = |V_all ∖ V_default| / |V_all| (|V_all| = 0이면 N/A). V_default = 기본 values로 렌더링했을 때 정적으로 발견한 (리소스, 통제) 위반 집합, V_all = values 표본 전체(문서화된 boolean/enum 토글의 쌍별(pairwise) 조합 + 무작위 표본, 시드 고정)에서 발견한 위반의 합집합. 정적 판정에는 §7.2의 정책 엔진 기준선(Kyverno CLI)을 쓴다.
+
+### 6.6 통계
+
+- **분석 단위**: 같은 기준 차트에서 나온 케이스는 독립이 아니다. 클러스터 = 기준 차트 b(영역당 3–5개), 그 안의 하위 클러스터 = 변이 그룹(같은 연산자의 경로·리소스 변형 묶음).
+- **신뢰구간**: 기준 차트 → 변이 그룹 순 **2단 클러스터 부트스트랩** 95% CI(10,000회, 시드 고정). 클러스터 수가 적어 부트스트랩이 불안정한 경우(기준 차트 < 5)는 변이 그룹 단위 부트스트랩을 주로 쓰고 그 한계를 명시한다.
+- **도구 간 비교**: 변이 그룹 단위 **쌍체 순열 검정**(그룹 안의 두 도구 판정을 함께 교환). 보조로 클러스터 보정 McNemar(Obuchowski 방식 ⚠️ 원문 미확인)를 보고한다.
+- **다중 비교**: §7.6 사전 지정 비교에 Holm 보정.
+- **사전 표본 계산(근사)**: 쌍체 이진 판정에서 재현율 차이 δ를 검출하는 데 필요한 독립 단위 수는 대략 n ≈ (z_{1−α/2} + z_{1−β})² · p_d / δ² (p_d = 두 도구 판정이 다른 비율)이다(McNemar 근사, 일반 통계 지식 ⚠️ 출처 원문 미확인). α=0.05, 검정력 0.8, δ=0.1, p_d=0.15로 두면 n ≈ 7.84 × 0.15 / 0.01 ≈ 118. 변이 그룹 안의 상관을 설계 효과 DEFF = 1 + (m−1)ρ (그룹당 케이스 m, 그룹 내 상관 ρ)로 반영하면 m=6, ρ=0.5일 때 DEFF=3.5. 따라서 위반 케이스 약 **410개(≈ 118 × 3.5)**, 변이 그룹 약 70개가 필요하다. v0.1 계획 규모(§7.5)는 이를 넘는다. p_d와 ρ는 v0.1 파일럿(기준 차트 1개)에서 추정해 다시 계산하고 그 결과를 문서에 고정한다.
+- 런타임 반복 결과는 다수결로 r_e(t)를 정하고, 불일치 자체를 Flakiness로 보고한다.
+
+## 7. 실험 설계와 기준선
+
+### 7.1 실험 요인과 교차 범위
+
+요인을 모두 곱하지 않는다(완전 요인 설계라면 환경만 PSA 5 × 어드미션 2 × CNI 4 × 버전 3 = 120개). 요인마다 **교차하는 케이스 영역과 마일스톤**을 정한다.
+
+| 요인 | 수준 | 교차 대상 | 마일스톤 |
+|---|---|---|---|
+| 정적 도구 k | kubeconform(영 기준선), kube-score, kube-linter, Polaris, Checkov, Trivy config, Kubescape, kubesec, Kyverno CLI(+ kyverno/policies `pod-security-vpol`), Conftest(+ 본 프로젝트 참조 Rego, sanity 전용) | 모든 케이스(정적은 클러스터 불필요) | v0.1: 4개, v0.3: 전체 |
+| PSA 구성 | 없음 / baseline-enforce / restricted-enforce / restricted-warn+audit 전용 | PSS 케이스만 | v0.1 |
+| PSA 정책 버전 고정 | `enforce-version: latest` / `v1.33`(Host Probes 검사 최소 버전 1.34 이전 ✅) | PSS 케이스 중 버전 의존 통제 + 무작위 표본 | v0.4 |
+| 어드미션 정책 엔진 | 없음 / Kyverno(Enforce, `pod-security-vpol`) / (대조군) Kyverno PSA 라이브러리 기반 규칙 | PSS 케이스만 | v0.2 (Gatekeeper는 v0.5) |
+| CNI | kindnet(kindnetd + kube-network-policies, kind 기본) / Calico / Cilium / 정책 미구현 대조군(측정기 검증용 ⚠️ 구성 방법 미확인) | NetworkPolicy 케이스만 | v0.2 |
+| Kubernetes 클러스터 버전 | v1.37.0(kind v0.33.0 기본), v1.36.4, v1.35.8 (digest 고정) ✅ | PSS·NP 케이스의 무작위 20% 표본 | v0.4 |
+| 차트 | 픽스처 변이 전체 / 공개 차트 코퍼스 | — | 코퍼스는 v0.3 |
+
+- **클러스터 버전 요인이 측정하는 것**: kind v0.33.0 사전 빌드 이미지는 모두 v1.34 이후라 ✅ 통제 도입 전후 경계를 클러스터 버전으로는 볼 수 없다. 통제 도입 효과는 **PSA 정책 버전 고정 레이블**로 측정하고, 클러스터 버전 요인은 "같은 정책 버전에서 PSA 구현·API 검증·CNI 동작이 버전에 따라 달라지는가"(회귀 확인)로 정의한다.
+- **Kyverno 형식의 구분**: Kyverno는 `k8s.io/pod-security-admission`을 의존성으로 포함한다 ✅. PSA 라이브러리를 쓰는 규칙 형식(예: `validate.podSecurity` ⚠️ v1.20.0의 정확한 형식 미확인)은 PSA와 구현을 공유하므로 일치도가 구성상 높아진다. 정적 비교의 주 형식은 통제별 CEL 정책인 `pod-security-vpol`로 고정하고, PSA 라이브러리 기반 형식은 "구현 공유 대조군"으로 따로 보고한다.
+
+### 7.2 기준선 (baseline)
+
+1. **영 기준선**: kubeconform(스키마만 검사). RQ1의 하한이다.
+2. **참조 정적 기준선(sanity 전용)**: 본 프로젝트가 PSS 문서의 "Restricted Fields / Allowed Values" 표를 옮긴 Conftest Rego 정책. **작성자 분리가 실현되기 전까지 주 비교에서 뺀다.** 용도는 측정 파이프라인 점검(정답 대비 F1이 거의 1이어야 정상)이다. 절차: 정답(케이스 YAML, 기대 결과) 커밋 → 그 뒤 Rego를 PSS 표만 보고 작성 → 커밋 순서를 기록. 작성자가 분리되면(외부 기여자) 주 비교에 넣는다.
+3. **런타임 기준선**: PSA restricted-enforce + kindnet. "추가 도구 없이 Kubernetes 내장 기능만으로 얻는 집행"이다.
+4. **정책 엔진 기준선**: 같은 Kyverno `pod-security-vpol` 정책을 CLI(정적)와 어드미션(런타임)으로 각각 실행. **같은 정책, 다른 실행 지점**이라 정적–런타임 차이의 순수한 측정에 가장 가깝다. 이 비교에서 차이는 주로 워크로드 리소스 처리(§7.4)와 실행 맥락(네임스페이스 레이블, 기존 리소스) 때문이라고 예상한다.
+
+### 7.3 실행 절차 (테스트 케이스 하나)
+
+```
+generate: base + operator + aux ──▶ mutant chart, case YAML
+gate:     PSA·어드미션 없는 네임스페이스에서 helm template | kubectl apply --dry-run=server  (실패 → 채택 안 함)
+render:   helm template (고정 values) ──▶ manifests.yaml (해시 기록)
+static:   각 도구 k 실행 ──▶ 규칙 ID ──(매핑표)──▶ s_k(t, c); 기준선 잡음 Noise_k(b) 대조
+runtime:
+  1. 네임스페이스 생성 + PSA 레이블(환경 e) + 이벤트 watch 시작
+  2. helm install (기본 --wait=hookOnly, Helm 4 기준)
+  3. 판정: §7.4 리소스 종류별 규칙 ──▶ r_e(t), reason(t)
+  4. NP 케이스: §5.5 순서로 정책 적용 → 준비 확인 → 행렬 측정 ──▶ M_e
+  5. RBAC 케이스: Ω_RBAC 원소별 SAR ──▶ G, (감사 로그 ──▶ U)
+  6. helm uninstall + 네임스페이스 삭제 + 클러스터 범위 잔여물 검사(케이스 ID 접두사)
+score: §6 지표
+```
+
+- 클러스터는 환경 e 단위로 재사용하고, 케이스마다 네임스페이스를 새로 만든다.
+- 도구별 규칙 ID → 통제 매핑표는 사람이 작성하고 각 대응에 도구 문서 링크를 단다. 매핑표 자체가 교란 변수이므로 공개하고 버전을 붙인다. 도구는 "기본 설정"과 "전체 규칙 활성" 두 가지로 실행한다.
+
+### 7.4 런타임 판정 규칙 (리소스 종류별)
+
+이벤트는 설치 시작 전부터 **watch로 실시간 수집**한다. kube-apiserver의 이벤트 보존 기본값은 1시간이고(`--event-ttl` 기본 1h ✅ v1.37.3 소스), 늦게 조회하면 사라질 수 있기 때문이다. 이벤트 조회 대상은 ownerReferences 체인을 따라간다.
+
+| 리소스 | deny | deferred-deny | allow | 대기 상한 |
+|---|---|---|---|---|
+| Pod | API가 생성 요청을 거부(어드미션 메시지) | 해당 없음 | Pod 생성됨(Running 여부는 별도 기록) | 60초 ⚠️ v0.1에서 조정 |
+| Deployment | 워크로드 객체 자체가 어드미션 거부(Kyverno 등이 워크로드에 적용될 때) | 객체는 생성됐으나 소유 ReplicaSet에 `FailedCreate` 경고 이벤트(✅ 이유 문자열, `controller_utils.go`)가 나고 Pod 0개 | Pod 생성됨 | 120초 |
+| StatefulSet | 위와 같음 | StatefulSet 객체의 Pod 생성 실패 경고 이벤트 + Pod 0개 ⚠️ 이벤트 이유 문자열 미확인 | Pod 생성됨 | 120초 |
+| DaemonSet | 위와 같음 | DaemonSet 객체의 `FailedCreate` 이벤트 + Pod 0개 ⚠️ 이벤트가 붙는 객체 미확인 | Pod 생성됨 | 120초 |
+| Job | 위와 같음 | Job 객체의 `FailedCreate` 이벤트 + Pod 0개 ⚠️ 미확인 | Pod 생성됨 | 120초 |
+| CronJob | 위와 같음 | `kubectl create job --from=cronjob/<name>`으로 즉시 Job을 만든 뒤 Job 규칙 적용 | 위와 같음 | 120초 |
+
+- **거부 원인 분류**: PSA는 거부 메시지의 `violates PodSecurity` 문구 ⚠️(정확한 문구는 v0.1에서 확인), Kyverno·Gatekeeper는 메시지에 포함된 웹훅/정책 이름, API 검증은 `Invalid value`/`Forbidden` 필드 오류로 구분한다. 분류 규칙은 `specs/envs/deny-reasons.yaml`에 두고, 분류되지 않은 메시지는 other로 남겨 사람이 검토한다.
+- 대기 상한 안에 어느 조건도 만족하지 않으면 error다.
+
+### 7.5 실행 규모 추정
+
+v0.1 PSS 계획(수치는 계획값이며 v0.1 파일럿에서 실측해 갱신한다):
+
+| 항목 | 계산 | 값 |
+|---|---|---|
+| PSS 변이 연산자 | §5.2 목록 기준 | 약 20개 |
+| 리소스 변형 × 경로 변형 | 6 × 평균 2 | 12 |
+| 기준 차트 | 프로파일 2 × 형태 2(v0.1), 연산자별 적용 가능 기준 차트만 | 평균 3 |
+| 위반 케이스 | 20 × 12 × 3 | 약 720 |
+| 음성 대조군 | 전체의 25% 이상 | 약 240 |
+| **PSS 케이스 합계** | | **약 960** |
+| 런타임 환경 | PSA 4수준 | 4 |
+| 반복 | PSA 판정은 결정론적이라 기대 → 1회 + 무작위 10% 표본 3회 | 약 1.2 |
+| 런타임 설치 수 | 960 × 4 × 1.2 | 약 4,600 |
+| 케이스당 시간 | 설치~판정~정리 ⚠️ 가정 15초 | |
+| 런타임 총 시간 | 4,600 × 15초 / 병렬 8 네임스페이스 | **약 2.4시간** |
+| 정적 실행 | 960 × 4개 도구 × ⚠️ 가정 2초 / 병렬 8 | 약 16분 |
+| 클러스터 생성 | 환경 4개 × ⚠️ 가정 2분 | 약 8분 |
+
+- v0.2 NetworkPolicy: 정책 케이스 약 40개 × CNI 4 × 반복 5(CNI 프로그래밍 지연 때문) × 케이스당 ⚠️ 가정 60초(Pod 9개, 셀 약 144개) / 병렬 4 → 약 13시간. 줄이는 방법: 반복 5는 kindnet만, 나머지 CNI는 3회.
+- **CI 축소 매트릭스**: PSS 연산자 10개 × {Pod, Deployment} × `restricted-base` 1개 + 음성 대조군 5개 = 25 케이스, PSA restricted-enforce 1환경, 반복 1회, 정적 도구 2개(kubeconform, Kyverno CLI). NetworkPolicy 5 케이스 × kindnet 1회. 목표 20분 이내.
+- 하드웨어 기준(가정): 8코어, 메모리 16GB 이상. v0.1에서 실측해 기록한다.
+- LLM 호출은 설계에 없으므로 LLM 비용은 해당 없음.
+
+### 7.6 사전 분석 계획
+
+- 주요 비교(사전 지정, Holm 보정 대상): (1) 정적 도구별 F1(프로파일 일치), (2) 정책 엔진 기준선의 정적 vs 런타임 D, PA, NA(H1), (3) 실제 CNI 간 False-Open Rate 차이(H2), (4) RBAC 두 변이 집단의 재현율 차이(H3), (5) 공개 차트 VS 중앙값(H4).
+- 그 밖의 분석은 탐색적 분석으로 표시한다.
+
+## 8. 아키텍처와 디렉터리 구조
+
+### 8.1 파이프라인
+
+```
+ specs/cases ──▶ generate ──▶ gate(dry-run=server) ──▶ mutant charts + case YAML
+                     │
+                     ├──▶ render (helm template, 고정 values) ──▶ manifests
+                     │          │
+                     │          └──▶ static runners (컨테이너, 도구별) ──▶ raw ──▶ normalize(매핑표, 잡음) ──▶ s_k(t,c)
+                     │
+                     └──▶ runtime runner
+                            kind cluster(env e: 노드 이미지 digest, CNI, PSA, Kyverno)
+                            install ──▶ observe(API 응답, 이벤트 watch, 소유자 체인, Pod 상태) ──▶ r_e(t), reason
+                                    ──▶ np-probe(정책 → 준비 확인 → 행렬) ──▶ M_e
+                                    ──▶ rbac-probe(Ω 원소별 SAR, 감사 로그) ──▶ G, U
+                                                   ▼
+                                     score (§6) ──▶ report (JSON + Markdown/HTML)
+```
+
+### 8.2 디렉터리 구조 (계획)
+
+```
+k8s-baseline-tests/
+├── DESIGN.md  README.md  LICENSE  NOTICE  CONTRIBUTING.md  CITATION.cff
+├── pyproject.toml  uv.lock
+├── src/k8s_baseline_tests/
+│   ├── cli.py                 # kbt generate|gate|render|static|runtime|score|report|run
+│   ├── cases/                 # 변이 연산자(+aux), 레이블 계산, 유효성 게이트
+│   ├── render/                # helm template 래퍼, values 표본 생성
+│   ├── static/                # 도구별 실행기(컨테이너 호출) + 매핑표 정규화 + 잡음 측정
+│   ├── runtime/
+│   │   ├── safety.py          # 로컬 kind 클러스터 확인(§11.1)
+│   │   ├── cluster.py         # kind 클러스터 생성/삭제(환경 e 구성)
+│   │   ├── observe.py         # 리소스별 판정 규칙, 이벤트 watch, 거부 원인 분류
+│   │   ├── netprobe.py        # 연결성 행렬 측정(준비 확인 포함)
+│   │   └── rbacprobe.py       # Ω_RBAC 열거, SAR, 감사 로그 수집
+│   ├── oracle/
+│   │   ├── netpol.py          # NetworkPolicy 참조 평가기 → M*
+│   │   └── rbac.py            # G_static, risky 집합
+│   ├── scoring/               # static.py, runtime.py, gap.py, rbac.py, stats.py
+│   └── report/
+├── charts/fixtures/
+│   ├── pss/{baseline-base-*,restricted-base-*}/  netpol/base-*/  rbac/base-*/
+├── policies/
+│   ├── conftest/              # 참조 Rego (sanity 전용, §7.2-2)
+│   └── kyverno/               # 고정 커밋 참조 정보(복사 시 원 라이선스 표시 유지)
+├── specs/
+│   ├── cases/*.yaml           # 연산자, aux_changes, labels, validity, expected_runtime, evidence
+│   ├── envs/*.yaml            # 런타임 환경(kind 설정, 노드 이미지 digest, CNI 버전, PSA 레이블)
+│   ├── envs/deny-reasons.yaml # 거부 원인 분류 규칙
+│   ├── tools/<tool>.yaml      # 도구 버전/이미지 digest + 규칙 ID → 통제 매핑 + 오프라인 설정
+│   ├── rbac/risky.yaml
+│   ├── corpus/*.yaml          # 공개 차트 이름·버전·digest·라이선스·정적/런타임 분류
+│   ├── registries.yaml        # 외부 레지스트리 의존 목록과 미러 설정(§9.4)
+│   └── controls.yaml          # 통제 목록(PSS/NP/RBAC) + 프로파일 + 출처 (+ 확인 후 NSA/CIS ID와 링크)
+├── kind/                      # kind 클러스터 설정 템플릿, 감사 정책
+├── docker/                    # 도구 실행 이미지 Dockerfile(베이스 digest 고정)
+├── experiments/*.yaml         # 실행 구성(요인 수준, 교차 범위, 반복 수, 시드)
+├── docs/                      # 변이 작성 가이드, 지표 상세, 결과 해석
+├── third_party/LICENSES/
+├── tests/                     # 단위 테스트, 참조 평가기 골든 테스트
+└── results/   (gitignore; 공개 결과는 releases/로 승격)
+```
+
+## 9. 재현성
+
+### 9.1 고정 대상
+
+| 대상 | 고정 방식 |
+|---|---|
+| kind | 바이너리 버전 + 체크섬(작성일 최신 v0.33.0 ✅) |
+| 노드 이미지 | `kindest/node:vX@sha256:...` digest 필수(kind 릴리스 노트가 digest 사용을 요구함 ✅). **노드 이미지 digest는 kind 기본 CNI(kindnetd)와 그 안의 kube-network-policies 버전까지 함께 고정한다** ✅(kindnetd 이미지가 노드 이미지 빌드에 포함됨, `const_cni.go`) |
+| CNI(Calico, Cilium) | 매니페스트 또는 차트 버전 + 이미지 digest |
+| Helm | 바이너리 버전 + 체크섬. **Helm 4(v4.3.x) 전제.** 렌더링 결과 해시를 케이스마다 기록. Helm 3(v3.22.x)과 렌더링 결과가 같은지는 v0.1에서 표본 비교 |
+| 정적 도구 | 컨테이너 이미지 digest 또는 바이너리 체크섬. 도구별 정책 번들 버전(Kubescape 프레임워크, Checkov 정책 등)과 **온라인 갱신을 끄는 설정**을 `specs/tools/<tool>.yaml`에 기록 ⚠️ 도구별 플래그는 v0.1에서 확인 |
+| 정책 라이브러리 | kyverno/policies 커밋 SHA |
+| Python 의존성 | `uv.lock` |
+| 실행 환경 | Docker 기반. 호스트 OS, Docker/컨테이너 런타임 버전, CPU 아키텍처 기록(kind 노드 이미지는 호스트와 같은 플랫폼이어야 함 ✅) |
+| 난수 | values 표본, 부트스트랩, 반복 표본 추출 시드 고정 |
+
+### 9.2 실행 매니페스트
+
+모든 실행은 `results/<run_id>/manifest.json`을 남긴다: 위 고정값 전부, git 커밋(저장소 생성 후), 케이스별 렌더링 해시, 게이트 결과, 환경 e 구성, 반복 번호, 시작/종료 시각, 호스트 정보. 보고서의 모든 수치는 run_id로 추적할 수 있어야 한다.
+
+### 9.3 결정론과 비결정성
+
+- 케이스 생성기, 게이트 판정 기록, 렌더링, 정적 결과 정규화, 참조 평가기, 채점기는 결정론적이어야 한다(같은 입력 → 바이트 단위 같은 출력, CI에서 검사).
+- 런타임은 본질적으로 비결정적이다(스케줄링, CNI 프로그래밍 지연). 대응: §7.4 대기 조건과 상한, §5.5 측정 순서, 반복(§7.5)과 Flakiness 보고.
+
+### 9.4 외부 서비스 의존과 오프라인 재현
+
+- 의존 레지스트리: Docker Hub(`kindest/node`, `kindest/kindnetd`, 일부 도구 이미지), `registry.k8s.io`(agnhost 등), `quay.io`(Calico·Cilium 이미지 ⚠️ 정확한 레지스트리는 버전별 확인). 목록을 `specs/registries.yaml`에 둔다.
+- Docker Hub 익명 pull 제한을 피하고 오프라인 재실행을 가능하게 하기 위해, 첫 실행에서 필요한 이미지를 digest로 받아 `kind load`하거나 로컬 레지스트리 미러에 저장한다. 미러 절차와 이미지 목록을 docs에 둔다.
+- 정적 도구의 정책 번들 온라인 갱신은 끈다(§9.1). 끌 수 없는 도구는 그 사실을 기록하고 번들 버전을 결과에 남긴다.
+
+## 10. 언어와 도구 선택 근거
+
+**주 언어: Python (3.12+)**, 외부 도구는 CLI/컨테이너로 호출.
+
+| 근거 | 설명 |
+|---|---|
+| 오케스트레이션 성격 | 핵심 작업은 여러 CLI(helm, kind, kubectl, 정적 도구 10여 개)를 고정 버전으로 실행하고 결과를 정규화하는 것이다. 도구 대부분이 Go 바이너리지만 라이브러리로 링크할 필요가 없다 |
+| Kubernetes 연동 | 공식 Python 클라이언트(`kubernetes`)로 SAR, 이벤트 watch, Pod 상태를 조회할 수 있다(일반 지식, 지원 버전 ⚠️ 미확인) |
+| 분석과 통계 | 클러스터 부트스트랩, 순열 검정, 표 집계를 같은 언어에서 처리(scipy, polars 등 후보) |
+| 일관성 | 별도 프로젝트 siem-bench와 같은 구조(uv, src 레이아웃, 실행 매니페스트)를 쓴다 |
+
+전제: **Helm 4**(v4.3.x). Helm 4의 `--wait`는 `watcher`/`hookOnly`/`legacy` 전략 값을 받고, 생략하면 `hookOnly`다. `--wait=false`는 deprecated(경고 후 `hookOnly`로 처리) ✅(helm v4.3.2 `pkg/cmd/flags.go`). chart-testing과 helm-unittest를 Helm 4로 실행할 수 있는지는 v0.1 과제다 ⚠️.
+
+검토했지만 고르지 않은 대안:
+
+- **Go + client-go / e2e-framework**: Kubernetes 생태계 표준이고 타입 안정성이 좋다. 그러나 분석·통계 코드가 길어지고 기여 장벽이 높다. 런타임 프로브가 성능 병목이 되면 프로브만 Go로 분리하는 것을 v0.6+에 검토한다.
+- **Kyverno Chainsaw만으로 구현**: 선언형 e2e 테스트로 런타임 단계를 표현하기 좋다(Apache-2.0 ✅). 하지만 정적 도구 비교·채점은 범위 밖이다. 런타임 실행기 대안으로 v0.2에 시험한다.
+- **helm-unittest만으로 구현**: 템플릿 출력 단언에는 좋지만(MIT ✅) 런타임 검증을 할 수 없다. 픽스처 차트의 자체 회귀 테스트로만 쓴다.
+
+**테스트 케이스와 통제 정의는 언어 중립 YAML**로 둔다.
+
+## 11. 윤리·안전, 위험과 한계
+
+### 11.1 윤리·안전
+
+- **허가된 대상만**: 모든 런타임 실험은 실험자가 소유한 로컬 kind 클러스터에서만 한다. 원격 클러스터, 공유 클러스터, 클라우드 계정을 대상으로 하는 실행 경로를 코드에 두지 않는다.
+- **안전장치(v0.1, 모두 만족해야 실행)**: (1) 현재 kubeconfig 컨텍스트가 `kind-` 접두사이고 같은 이름의 클러스터가 `kind get clusters` 목록에 있다, (2) API 서버 엔드포인트 호스트가 루프백(127.0.0.1 또는 ::1)이다, (3) 노드 이름이 로컬 컨테이너 런타임의 kind 노드 컨테이너와 일치한다. 컨텍스트 이름은 사용자가 바꿀 수 있으므로 (1)만으로는 부족하다.
+- **실데이터 금지**: 실제 시크릿, 자격 증명, 개인정보, 실제 조직 설정을 쓰지 않는다. 픽스처의 Secret은 무작위 생성 더미 값이다.
+- **공격 기법의 범위**: RBAC 권한 상승 경로는 SAR로 "가능 여부"만 확인한다. 실제 상승을 수행하는 공격 코드(토큰 탈취, 노드 탈출)는 작성하지 않는다. privileged/hostPath 변이는 Pod 생성 가능 여부만 관찰하고 호스트에 접근하는 명령을 실행하지 않는다.
+- **공개 차트 결과 공개**: 공개 차트에서 과잉 권한이나 오설정을 발견하면 결과 공개 전에 해당 프로젝트의 보안 정책(SECURITY.md)에 따라 알린다. 단순 기본값 문제는 일반 이슈로 처리할 수 있다.
+- **공개 전 점검**: 첫 공개 전에 커밋 작성자 메타데이터(이름·이메일)와 호스팅 계정명이 의도한 공개 식별자인지 확인한다.
+
+### 11.2 타당성 위협과 대응
+
+| 위협 | 설명 | 대응 |
+|---|---|---|
+| **API 검증 거부의 혼입** | 일부 변이는 PSA 전에 API 검증에서 거부된다 ✅ | 유효성 게이트(§5.2), invalid 범주와 거부 원인 분류(§6, §7.4), 보조 변경 기록 |
+| **정답과 참조 정책의 순환성** | 같은 사람이 변이·기대 결과와 참조 Rego를 쓰면 참조 기준선이 부당하게 유리하다 | 참조 Rego는 sanity 전용으로 주 비교에서 뺀다. 정답 먼저 커밋, Rego는 그 뒤 PSS 표만 보고 작성. 작성자 분리 시 주 비교 편입 |
+| **구현 공유** | Kyverno가 PSA 라이브러리를 포함한다 ✅. PSA 라이브러리 기반 규칙은 PSA와 같은 구현에서 판정이 나온다 | 주 형식 `pod-security-vpol`, PSA 기반 형식은 구현 공유 대조군으로 분리 보고 |
+| 규칙 → 통제 매핑의 주관성 | 도구 규칙 하나가 통제 여럿을 다루거나 반대인 경우 | 매핑표 공개·버전 관리, 다대다 매핑, 매핑 밖 발화 별도 집계, 기준선 잡음 측정 |
+| 프로파일 불일치 | 도구 판정 기준과 환경 집행 프로파일이 다르면 차이가 설정의 귀결이 된다 | 주 분석은 프로파일 일치 조합만(§6.3) |
+| 합성 픽스처의 대표성 | 단일 위반 변이는 실제 차트의 복합 오설정과 다르다 | 기준 차트 여러 개, 공개 차트 코퍼스로 RQ3/RQ4 교차 확인, 다중 변이(v0.5) |
+| 통계적 의존성 | 같은 기준 차트의 케이스는 독립이 아니다 | 2단 클러스터 부트스트랩, 그룹 단위 순열 검정, 사전 표본 계산(§6.6) |
+| kind의 일반화 한계 | kind는 컨테이너 안의 노드이며 관리형 클러스터의 어드미션 구성·CNI와 다르다 | 결론을 "kind + 명시한 CNI/PSA 구성"으로 한정해 서술 |
+| 버전 드리프트 | 도구와 Kubernetes가 빠르게 바뀐다(PSS도 버전에 따라 통제가 추가됨 ✅) | 벤치마크 버전에 모든 버전 고정, PSA 정책 버전 요인과 클러스터 버전 요인 분리(§7.1) |
+| 런타임 비결정성 | CNI 지연, 스케줄링 | 측정 순서 고정, 대기 조건, 반복, Flakiness 보고 |
+| 관찰 권한 U의 과소 추정 | 시나리오가 모든 코드 경로를 실행하지 않는다 | EPR_U는 탐색적 상한 추정치로만 해석, 시나리오 공개 |
+| 도구 기본 설정 편향 | 도구마다 기본 규칙 집합·심각도 임계값이 다르다 | 기본 설정과 "전체 규칙 활성" 두 가지로 실행, 설정 파일 공개 |
+| 공개 픽스처의 LLM 학습 오염(향후) | 현재 LLM 도구는 범위 밖이지만, 공개 픽스처와 기대 결과가 향후 LLM 학습 데이터에 들어갈 수 있다 | LLM 기반 도구를 평가 대상에 넣기 전에(v1.0 이전 결정) 비공개 held-out 변이 집합과 canary 문자열을 정한다 |
+
+### 11.3 프로젝트 위험
+
+| 위험 | 대응 |
+|---|---|
+| 1인 프로젝트라 독립 검토자 확보가 어려움 | v0.1 DoD에 외부 검토자 1인 검토 기록 포함, v0.4에 독립 작성자 모집 |
+| 로컬 자원으로 매트릭스 실험이 오래 걸림 | 요인 교차 범위 제한(§7.1), 실행 규모 추정과 실측(§7.5), CI 축소 매트릭스 |
+| 공개 차트의 기본 이미지를 받을 수 없음(Bitnami에서 확인됨 ✅) | 선정 기준으로 정적 전용 분류, legacy 대체 시 별도 표시(§4.3) |
+| CIS 버전·조항 번호를 확인하지 못함 | CIS 대응은 선택 부록(조항 ID + 링크만), 주 결과는 Kubernetes 문서 통제 기준 |
+| kind에서 사용자 네임스페이스 Pod가 실행되지 않을 수 있음 | procMount 연산자는 어드미션 판정까지만 측정하는 경로를 둔다(§5.2) |
+
+## 12. 로드맵
+
+각 마일스톤의 **완료 기준(DoD)** 을 함께 적는다.
+
+### v0.1: PSS 기반 (정적 + PSA)
+- `specs/controls.yaml`(PSS 전 통제, 프로파일, 문서 근거), PSS 변이 연산자(+aux), 유효성 게이트, 케이스 YAML 스키마.
+- PSS 기준 차트 프로파일 2 × 형태 2, 리소스 종류 6개 × 경로 변형, 음성 대조군 25% 이상.
+- 정적 실행기 4개(kubeconform, kube-score, Kyverno CLI `pod-security-vpol`, Conftest 참조 Rego[sanity]) + 매핑표 + 기준선 잡음.
+- kind 런타임 실행기: PSA 4수준, §7.4 리소스별 판정, 거부 원인 분류, 안전장치(§11.1).
+- 지표 §6.1–§6.3, 실행 매니페스트, 결정론 CI, CI 축소 매트릭스.
+- 파일럿으로 p_d, ρ, 케이스당 시간 측정 → §6.6 표본 계산과 §7.5 규모 갱신.
+- 문헌 조사(§2.2 목록 본문 확인), 미확인 항목 해소 시도(agnhost 게시 태그, PSA 거부 문구, kind 사용자 네임스페이스, Helm 4 호환성).
+- 정답 커밋 → 참조 Rego 커밋 순서 기록, 가설 판정 기준 고정.
+- **DoD**: `kbt run experiments/v0.1-pss.yaml` 한 번으로 정적 도구별 F1과 프로파일 일치 조건의 D·BS·EG·PA·NA·κ·PABAK 표가 나온다. 같은 커밋에서 다시 실행하면 정적 수치는 동일하고 런타임 수치는 Flakiness 범위 안에서 동일하다. 외부 검토자 1인의 케이스 검토 기록이 있다.
+
+### v0.2: NetworkPolicy와 어드미션
+- NetworkPolicy 참조 평가기(M*)와 골든 테스트, 프로브 매트릭스(§5.5 순서).
+- CNI 요인: kindnet, Calico, Cilium, 미구현 대조군(측정기 검증).
+- Kyverno 어드미션 런타임 기준선(§7.2-4)과 구현 공유 대조군. Chainsaw 실행기 시험.
+- **DoD**: CNI별 Matrix Accuracy, False-Open/Closed Rate와 셀 단위 불일치 목록, 정책 엔진 기준선의 정적–런타임 표가 나온다.
+
+### v0.3: RBAC와 공개 차트
+- RBAC 변이, Ω_RBAC 열거, risky 집합, SAR, 감사 로그 + audit2rbac.
+- 공개 차트 코퍼스(선정 기준 통과 20–50개) 수집 명세, 정적 전체 도구 실행, 런타임 코퍼스 차트의 런타임 실행.
+- **DoD**: 픽스처 EPR·Risky-Verb Recall(두 집단), 공개 차트 EPR_U 분포와 정적–런타임 일치도가 나온다.
+
+### v0.4: 민감도와 정답 품질
+- PSA 정책 버전 고정(`v1.33` vs `latest`), 클러스터 버전 3개(20% 표본), values 표본(VS), 면제 실험.
+- 독립 작성자 2인의 기대 결과 일치도(κ, PABAK) 측정, 변이 작성 가이드 공개.
+- **DoD**: 조건별 Δ 표와 정답 일치도 수치가 공개된다.
+
+### v0.5: 원인 분석과 확장
+- 다중 변이, Enforcement-Gap 하위 유형 자동 분류, Gatekeeper 어드미션 비교.
+- `kubectl debug` 경로의 ephemeralContainers 별도 실험(후보).
+- **DoD**: EG 하위 유형(설정/구현/도구 오탐) 분포가 통제별로 나온다.
+
+### v0.6–v0.9: 안정화
+- 새 도구·새 CNI 제출 형식(어댑터 + 매핑표) 확정, 제출 가이드.
+- HTML 보고서, 결과 비교 도구, 필요 시 Go 프로브.
+- LLM 도구 평가 여부 결정과 held-out·canary 정책(§11.2).
+- 공개 피드백 반영 후 지표 정의 동결.
+
+### v1.0: 벤치마크 동결과 공개
+- 사양 동결(통제 목록, 변이, 환경, 도구 버전, 지표). `k8s-baseline-tests-1.0`으로 명명.
+- 기준 결과와 기술 보고서 공개, CITATION.cff, 결과 아카이브(DOI 발급 서비스 검토 ⚠️).
+- **DoD**: 외부 사용자가 문서만 보고 새 정적 도구나 CNI를 추가하고 같은 조건의 점수를 얻을 수 있다.
+
+## 13. 사실 확인 로그
+
+확인일: 2026-11-29. 방법: GitHub REST API(`gh api repos/<repo>`의 `license.spdx_id`, `/license`의 LICENSE 원문, `/releases/latest`, `/releases`, `/contents`, `?ref=<tag>`), kubernetes/website main 원문, kubernetes/kubernetes v1.37.3 소스(raw), Crossref API, Semantic Scholar API, arXiv API, Docker Hub API, 웹 검색. 개정판(rev1)에서 추가·수정한 항목은 **[rev1]** 로 표시한다.
+
+| 항목 | 결과 | 상태 |
+|---|---|---|
+| kubernetes/kubernetes 라이선스·최신 릴리스 | Apache-2.0, v1.37.3 (2026-11-25) | ✅ |
+| kind 라이선스·최신 릴리스·기본 노드 | Apache-2.0, v0.33.0 (2026-08-26), `kindest/node:v1.37.0`, 사전 빌드 v1.36.4/v1.35.8/v1.34.11, digest 사용 필수 | ✅ |
+| kind NetworkPolicy 기본 지원 | v0.24.0부터 kube-network-policies로 지원 | ✅ (릴리스 노트) |
+| [rev1] kind v0.33.0 기본 CNI | `docker.io/kindest/kindnetd:v20260820-69b56db7` (`pkg/build/nodeimage/const_cni.go`, v0.33.0 태그) | ✅ |
+| [rev1] kindnetd의 kube-network-policies 버전 | v0.33.0 태그: `v1.0.1-0.20260528073847-f67f0fb35e2b`. kind main 브랜치: `v1.1.2` | ✅ |
+| [rev1] `kubernetes-sigs/kindnet` v1.0.3 | 별도 저장소 릴리스. kind 기본 CNI 버전이 아님 | ✅ |
+| Helm | Apache-2.0, v4.3.2 (2026-11-13) | ✅ |
+| [rev1] Helm 3 계열 | v3.22.1 (2026-10-15) 릴리스, 유지보수 중 | ✅ |
+| [rev1] Helm 4 `--wait` | 값 `watcher`/`hookOnly`/`legacy`, 생략 시 `hookOnly`, `--wait=false`는 deprecated | ✅ (v4.3.2 `pkg/cmd/flags.go`) |
+| Kyverno, kyverno/policies, Chainsaw | Apache-2.0; v1.20.0; `pod-security-vpol/{baseline,restricted}` 존재; v0.2.15 | ✅ |
+| [rev1] Kyverno의 PSA 의존성 | `go.mod`(v1.20.0) `k8s.io/pod-security-admission v0.37.1`, `github.com/kyverno/pod-security-admission`로 replace | ✅ |
+| Conftest | Apache-2.0(LICENSE 원문, API는 NOASSERTION), v0.71.1 | ✅ |
+| OPA, Gatekeeper | Apache-2.0, v1.23.0, v3.23.1 | ✅ |
+| kube-score | MIT, v1.20.0 (2025-04-28) | ✅ |
+| kubeconform, kube-linter, Polaris, Checkov, Trivy, Kubescape, kubesec | Apache-2.0; v0.8.0, v0.8.3, v10.2.7, 3.4.11, v0.76.2, v4.0.21, v2.15.0 | ✅ |
+| [rev1] kube-bench CIS 설정 | v0.16.0 태그: `cfg/`는 `cis-1.12`까지, 1.34 → `cis-1.12`. main 브랜치: `cis-2.0` 추가(커밋 2026-08-18 "add CIS-2.0 support"), 1.34/1.35 → `cis-2.0`, 1.36+ 대응 없음 | ✅ |
+| Calico, Cilium | Apache-2.0, v3.33.1, v1.20.5 | ✅ |
+| chart-testing, helm-unittest | Apache-2.0 v3.15.0, MIT v1.3.0 | ✅ |
+| [rev1] agnhost | kubernetes v1.37.3 `test/images/agnhost/VERSION` = 2.66.1, 하위 명령 `connect`, `serve-hostname`, `netexec` 존재, Apache-2.0 저장소 | ✅ (소스) |
+| Cyclonus | `mattfenwick/cyclonus`, MIT, 마지막 푸시 2024-07 | ✅ |
+| audit2rbac | Apache-2.0(LICENSE 원문), 마지막 푸시 2023-02 | ✅ |
+| rbac-tool, kubectl-who-can, kwok, network-policy-api | Apache-2.0 | ✅ |
+| KubiScan | GPL-3.0 | ✅ |
+| prometheus-community/helm-charts | Apache-2.0 | ✅ |
+| bitnami/charts | Apache-2.0 (LICENSE.md SPDX, Broadcom 저작권 표시) | ✅ |
+| [rev1] Bitnami 이미지 상태 | `docker.io/bitnami/postgresql` 태그는 `latest` 계열만. 차트 기본 태그 `17.6.0-debian-12-r4`는 `bitnamilegacy/postgresql`에 있음(2025-08-28 갱신). `bitnamilegacy` 저장소 339개, `legacybitnami` 0개 | ✅ (Docker Hub API, bitnami/charts `values.yaml`) |
+| [rev1] Bitnami 카탈로그 정리 일정(2025-08-28 시작, 삭제 2025-09-29로 연기) | 보도·Broadcom 커뮤니티 글 | 🔎 |
+| PSS 프로파일과 통제 목록 | §2.2 표와 같음. Host Probes/Lifecycle Hooks(v1.34+) 포함 | ✅ |
+| [rev1] PSA Host Probes 검사 최소 버전 | `MinimumVersion: 1.34`, Level baseline (`check_hostProbesAndhostLifecycle.go`) | ✅ |
+| [rev1] PSA capabilities 비교 | 문자열 정확 일치(`"ALL"`, 허용 목록 대문자) | ✅ (`check_capabilities_{baseline,restricted}.go`) |
+| PSA stable 버전, 모드, 면제, 워크로드 리소스 동작 | v1.25 stable; enforce/audit/warn; Usernames/RuntimeClassNames/Namespaces; enforce는 Pod에만 | ✅ |
+| [rev1] API 검증 제약 | ephemeralContainers 생성 시 금지(L5770), Pod 템플릿 금지(L7507), privileged + allowPrivilegeEscalation=false 금지(L8829), procMount Unmasked는 hostUsers=false 필요(L8822), hostUsers=false는 hostNetwork/PID/IPC 금지 | ✅ (v1.37.3 `validation.go`) |
+| [rev1] `FailedCreate` 이벤트 이유 | `FailedCreatePodReason = "FailedCreate"`(`pkg/controller/controller_utils.go`), ReplicaSet 컨트롤러가 사용 | ✅ |
+| [rev1] 이벤트 보존 기본값 | kube-apiserver `--event-ttl` 기본 1시간 | ✅ (v1.37.3 `pkg/controlplane/apiserver/options/options.go`) |
+| [rev1] SelfSubjectRulesReview 한계 | 불완전할 수 있음, 인가 결정에 쓰지 말 것, SAR 사용 권장 | ✅ (`k8s.io/api/authorization/v1/types.go`) |
+| NetworkPolicy는 구현 플러그인 없으면 효과 없음 | 문서 명시 | ✅ |
+| [rev1] NetworkPolicy 처리 지연 | 처리 시점 API로 알 수 없음, 처리 전 Pod는 보호 없이 시작 가능, allow 규칙이 늦게 적용될 수 있음 | ✅ (`network-policies.md` "Pod lifecycle") |
+| RBAC Good Practices 위험 항목 | §2.2 목록 | ✅ |
+| [rev1] 선행 연구 3편 서지 | 제목·학술지·연도·저자 Crossref 일치. ICSE 2024 companion 제목 "Automated Security Repair for Helm Charts", 기능 프로파일 단계(초록) | ✅ |
+| [rev1] arXiv 4편(2504.11126, 2506.21134, 2606.24438, 2609.27030) | 제목·저자·날짜·초록 | ✅ (arXiv API). 본문 미독 |
+| NSA/CISA Kubernetes Hardening Guidance | v1.2, 2022-08 | 🔎 (PDF 자동 내려받기 차단) |
+| CIS Benchmark PDF 라이선스 | CC BY-NC-SA 4.0 | 🔎 |
+| [rev1] CIS Kubernetes Benchmark 최신 버전 | CIS 공식 페이지 목록 2.0.1, kube-bench `cis-2.0` 계열과 일치. 2.1.0 주장은 근거 약함 | 🔎 |
+| CIS 조항 번호 | 원문 대조 안 함 | ⚠️ 미확인 |
+| agnhost 레지스트리 게시 태그·digest | 확인하지 않음 | ⚠️ 미확인 |
+| PSA 거부 메시지의 정확한 문구 | 확인하지 않음 | ⚠️ 미확인 |
+| StatefulSet/DaemonSet/Job 컨트롤러의 Pod 생성 실패 이벤트 이유와 대상 객체 | 확인하지 않음 | ⚠️ 미확인 |
+| kind 노드의 사용자 네임스페이스 Pod 실행 가능 여부 | 확인하지 않음 | ⚠️ 미확인 |
+| Kyverno v1.20.0의 PSA 라이브러리 기반 규칙 형식과 CLI 오프라인 적용 방식 | 확인하지 않음 | ⚠️ 미확인 |
+| kind에서 NetworkPolicy 미구현 대조군 구성 방법 | 확인하지 않음 | ⚠️ 미확인 |
+| CNI별 정책 집행 지연 수치 | 측정하지 않음 | ⚠️ 미확인 |
+| 정적 도구별 온라인 갱신 비활성화 플래그 | 확인하지 않음 | ⚠️ 미확인 |
+| Calico·Cilium 이미지 레지스트리 | 확인하지 않음 | ⚠️ 미확인 |
+| helm-unittest·chart-testing의 Helm 4 호환성 | 확인하지 않음 | ⚠️ 미확인 |
+| Kubernetes Python 클라이언트 지원 버전 | 확인하지 않음 | ⚠️ 미확인 |
+| NSA/CISA 지침의 저작권 상태 | 지침 안 "Copyright recognition" 절이 Kubernetes 문서 CC BY 4.0을 언급한다는 검색 요약만 있음 | ⚠️ 미확인 |
+| κ 역설, McNemar 표본 근사식, Obuchowski 클러스터 보정 | 일반 통계 지식, 원문 미대조 | ⚠️ 미확인 |
+| 케이스당 실행 시간, 하드웨어 요구 | 가정값 | ⚠️ 미확인 (v0.1 실측) |
+| 정적–런타임 비교 선행 연구 유무 | 후보 목록만 있음, 체계적 조사 안 함 | ⚠️ 미확인 |
+| GPL 도구를 별도 프로세스로 실행할 때의 라이선스 영향 | 일반적 해석상 문제 없음 | ⚖️ |
+| CIS 조항 ID만 쓰는 대응표의 라이선스 영향 | 해석 필요 | ⚖️ |
+
+## 14. 열린 질문
+
+1. 주 런타임 기준 Kubernetes 버전: kind 기본 v1.37.0인가, 최신 패치(v1.37.3) 노드 이미지를 직접 빌드할 것인가?
+2. deferred-deny를 "거부"로 셀 것인가? 현재 설계는 거부로 세되 DF로 따로 보고한다. 운영 관점에서는 "설치는 성공했으나 서비스 불능"이라 별도 범주가 더 적절할 수 있다.
+3. NetworkPolicy 미구현 대조군을 kind에서 어떻게 깔끔하게 만들 것인가? (`disableDefaultCNI` 후 정책 미지원 CNI 설치가 유력하나 실험하지 않음)
+4. 공개 차트에서 발견한 문제의 공개 절차(§11.1)를 어디까지 형식화할 것인가?
+5. CIS 대응표를 둘 것인가? 기본안은 선택 부록(조항 ID + 링크만)이다.
+6. 가설 판정 기준을 외부 시간 기록 저장소(OSF 등)에 등록할 것인가, 저장소 릴리스 태그로 충분한가?
