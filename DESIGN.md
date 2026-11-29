@@ -1,7 +1,7 @@
 # k8s-baseline-tests 설계 문서 (DESIGN.md)
 
-- 상태: **초안 v0.1-rev2 (코드 없음)**. 독립 검토 반영본(rev1)에 남은 미확인 항목을 1차 출처로 다시 확인한 보강본(rev2).
-- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2)
+- 상태: **초안 v0.1-rev3 (v0.1 정적 단계 구현, 런타임 단계는 opt-in·미검증)**. rev2 설계에 v0.1 구현 결과를 반영한 개정본(rev3). 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
+- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3)
 - 라이선스: MIT (본 저장소의 코드와 문서. 외부 도구, 표준 문서, 차트는 각자의 라이선스를 따른다. §4 참조)
 
 > **사실 확인 표기 규칙**
@@ -12,7 +12,7 @@
 
 ## 목차
 
-0. 한 줄 요약 · 1. 배경과 동기 · 2. 연구 질문과 가설(2.1 가설, 2.2 관련 표준·도구·선행 연구) · 3. 범위와 비범위 · 4. 대상 데이터와 라이선스 · 5. 정답 구성(5.1 기준 차트, 5.2 변이와 유효성 게이트, 5.3 정답 표기, 5.4 정답 검증, 5.5 NetworkPolicy, 5.6 RBAC) · 6. 평가 지표 · 7. 실험 설계와 기준선(7.1 요인과 교차 범위, 7.2 기준선, 7.3 실행 절차, 7.4 판정 규칙, 7.5 실행 규모, 7.6 사전 분석 계획) · 8. 아키텍처와 디렉터리 · 9. 재현성 · 10. 언어와 도구 선택 · 11. 윤리·안전, 위험과 한계 · 12. 로드맵 · 13. 사실 확인 로그 · 14. 열린 질문
+0. 한 줄 요약 · 1. 배경과 동기 · 2. 연구 질문과 가설(2.1 가설, 2.2 관련 표준·도구·선행 연구) · 3. 범위와 비범위 · 4. 대상 데이터와 라이선스 · 5. 정답 구성(5.1 기준 차트, 5.2 변이와 유효성 게이트, 5.3 정답 표기, 5.4 정답 검증, 5.5 NetworkPolicy, 5.6 RBAC) · 6. 평가 지표 · 7. 실험 설계와 기준선(7.1 요인과 교차 범위, 7.2 기준선, 7.3 실행 절차, 7.4 판정 규칙, 7.5 실행 규모, 7.6 사전 분석 계획) · 8. 아키텍처와 디렉터리 · 9. 재현성 · 10. 언어와 도구 선택 · 11. 윤리·안전, 위험과 한계 · 12. 로드맵 · 13. 사실 확인 로그 · 14. 열린 질문 · 15. v0.1 구현과 설계의 차이
 
 ---
 
@@ -64,7 +64,7 @@ Kubernetes 보안 기준선(Pod Security Standards, NetworkPolicy, RBAC 최소�
 | 항목 | 내용 | 확인 |
 |---|---|---|
 | Pod Security Standards (PSS) | Privileged / Baseline / Restricted 3단계 프로파일. Baseline 통제: HostProcess, Host Namespaces, Privileged Containers, Capabilities, HostPath Volumes, Host Ports, Host Probes/Lifecycle Hooks(v1.34+), AppArmor, SELinux, `/proc` Mount Type, Seccomp, Sysctls. Restricted 추가 통제: Volume Types, Privilege Escalation, Running as Non-root, Running as Non-root user, Seccomp, Capabilities | ✅ (kubernetes/website `pod-security-standards.md`, main 브랜치, 2026-11-29) |
-| PSA 구현 (`k8s.io/pod-security-admission/policy`) | 통제별 검사 함수. Host Probes 검사 `MinimumVersion: 1.34`. capabilities 비교는 문자열 정확 일치(`"ALL"`, 허용 목록 대문자) | ✅ (kubernetes v1.37.3 소스) |
+| PSA 구현 (`k8s.io/pod-security-admission/policy`) | 통제별 검사 함수. Host Probes 검사 `MinimumVersion: 1.34`. capabilities 비교는 문자열 정확 일치(`"ALL"`, 허용 목록 대문자). [rev3] 검사는 19개로, 문서 표의 통제 외에 Restricted 전용 `procMount_restricted`(1.35+)가 따로 있고, 1.35+에서 사용자 네임스페이스 Pod에 대한 완화가 있다(§5.2 [rev3]). v0.1 통제 ID는 이 검사 ID를 쓴다 | ✅ (kubernetes v1.37.3 소스) |
 | Pod Security Admission (PSA) | v1.25에서 stable. 네임스페이스 레이블로 `enforce`/`audit`/`warn` 모드와 `*-version` 지정. 면제 차원: Usernames, RuntimeClassNames, Namespaces. enforce는 워크로드 리소스가 아니라 Pod에만 적용 | ✅ (`pod-security-admission.md`) |
 | NetworkPolicy | 네트워크 플러그인이 구현. 구현 컨트롤러 없이 만들면 효과 없음. 처리 시점은 API로 알 수 없음, allow 규칙은 격리 규칙보다 늦게 적용될 수 있음. `hostNetwork` Pod 제한, "할 수 없는 것" 목록 | ✅ (`network-policies.md`) |
 | RBAC Good Practices | 최소권한, 특권 토큰 배포 최소화, 주기적 검토. 권한 상승 위험: secrets list, 워크로드 생성, PV 생성, 노드 `proxy`, `escalate`, `bind`, `impersonate`, CSR, TokenRequest, 어드미션 웹훅 제어, 네임스페이스 수정 | ✅ (`rbac-good-practices.md`) |
@@ -226,6 +226,8 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
   - `capabilities.add`에 `CAP_SYS_ADMIN`과 `allowPrivilegeEscalation: false`는 함께 쓸 수 없다(옵션에 따라 다름).
   - `procMount: Unmasked`는 `hostUsers: false`를 요구하고, `hostUsers: false`는 hostNetwork/hostPID/hostIPC를 금지한다 → `pss.procMount.unmasked`는 `hostUsers: false`를 함께 설정한다. [rev2] 사용자 네임스페이스 Pod의 실행 조건 ✅: 기능 게이트 `UserNamespacesSupport`는 v1.36부터 stable(잠김, 기본 켜짐), 런타임은 containerd 2.0 이상, 커널은 tmpfs idmap 마운트 때문에 사실상 Linux 6.3 이상(Kubernetes 문서 `user-namespaces.md`). kind v0.33.0 base 이미지는 containerd v2.3.4다(`images/base/Dockerfile`) ✅. 남은 조건은 **호스트(또는 Docker Desktop VM) 커널**이다. kind 노드는 호스트 커널을 공유하므로 v0.1 사전 점검에서 `uname -r`과 시험 Pod 하나로 확인하고, 실행되지 않으면 이 연산자는 "정적 + 어드미션 판정까지만" 측정하고 Pod 실행 결과는 제외 표시한다. 어드미션 판정(PSA)은 커널과 무관하게 측정할 수 있다.
   - Pod 템플릿의 `ephemeralContainers`와 Pod 생성 시 `ephemeralContainers`는 금지된다 → 연산자에서 제외(§3.2).
+  - [rev3] **API 기본값 처리**: Pod 생성 시 `hostNetwork: true`이면 모든 포트의 hostPort를 containerPort로 채운다 ✅(v1.37.3 `pkg/apis/core/v1/defaults.go` `SetDefaults_Pod` → `defaultHostNetworkPorts`; Pod 템플릿이 아니라 Pod에 적용). PSA는 기본값이 적용된 Pod를 보므로 `pss.hostNamespaces.hostNetwork`는 hostPorts도 위반한다. 레이블은 "실효 객체" 기준으로 두고, 제출 매니페스트에는 hostPort가 없다는 사실을 연산자 정의에 적는다. 정적 도구가 이 위반을 놓치면 정적 사각지대 후보가 된다(§15.3).
+  - [rev3] **PSA v1.35+ 사용자 네임스페이스 완화** ✅(v1.37.3 `pod-security-admission/policy/check_procMount_baseline.go`, `check_procMount_restricted.go`, `check_runAsNonRoot.go`, `check_runAsUser.go`, `helpers.go` `relaxPolicyForUserNamespacePod`): `hostUsers: false` Pod에는 Baseline procMount, Restricted runAsNonRoot·runAsUser 검사가 적용되지 않고, Restricted에는 완화가 없는 별도 검사 `procMount_restricted`(최소 버전 1.35)가 Baseline procMount를 대체한다. 따라서 `pss.procMount.unmasked`의 목표 통제는 `procMount_restricted`이며, 정책 v1.37에서 유효한 Pod로 Baseline procMount를 위반하는 방법은 없다(Unmasked는 `hostUsers: false`를 요구하므로). 통제 목록은 PSA 검사 ID 19개로 정했다(`specs/controls.yaml`).
 - **동치 변이**: PSS 정의상 판정이 같은 표현만 동치로 본다. 예: `runAsNonRoot: true`를 Pod 수준에 두는 경우와 모든 컨테이너 수준에 두는 경우(PSS 표에 두 경로가 모두 허용 경로로 있음 ✅).
 - **표기 변이(정답이 바뀌는 변이)**: PSA는 capabilities를 문자열 정확 일치로 비교한다 ✅(`"ALL"`, 허용 목록 대문자). 따라서 `drop: ["all"]`(소문자)은 Restricted Capabilities **위반**이고, `add: ["net_raw"]`는 Baseline 허용 목록에 없으므로 **위반**이다. 이런 변이는 도구가 대소문자를 정규화해 "통과"로 판정하는지 보는 별도 범주로 둔다.
 - **음성 대조군**: 위반이 아닌데 위반처럼 보이는 변이(예: `allowPrivilegeEscalation: false` 명시, `NET_BIND_SERVICE`만 추가, `seccompProfile: RuntimeDefault` 명시). PSS 케이스의 최소 25%(§2.1 H1).
@@ -399,6 +401,7 @@ score: §6 지표
 
 - **거부 원인 분류**: PSA는 `Forbidden` 상태와 메시지 형식 `pods "<name>" is forbidden: violates PodSecurity "<level>:<version>": <통제별 상세>`로 구분한다 ✅(v1.37.3 `pod-security-admission/admission/admission.go`의 `"violates PodSecurity %q: %s"`, `response.go`의 `apierrors.NewForbidden`; 상세 부분 문구는 통제별 검사 함수가 만든다), Kyverno·Gatekeeper는 메시지에 포함된 웹훅/정책 이름, API 검증은 `Invalid value`/`Forbidden` 필드 오류로 구분한다. 분류 규칙은 `specs/envs/deny-reasons.yaml`에 두고, 분류되지 않은 메시지는 other로 남겨 사람이 검토한다.
 - 대기 상한 안에 어느 조건도 만족하지 않으면 error다.
+- [rev3] **v0.1 구현**: 케이스마다 네임스페이스가 따로 있으므로, ownerReferences 체인 대신 네임스페이스 안의 Warning `FailedCreate*` 이벤트와 Pod 수를 2초 간격으로 조회(polling)해 판정한다(`runtime/observe.py`). watch 수집은 아직 없다. 대기 상한(Pod 60초, 그 밖 120초)은 `specs/envs/psa.yaml`에 둔다. 런타임 단계는 실제 클러스터에서 아직 실행하지 않았다(§15.4).
 
 ### 7.5 실행 규모 추정
 
@@ -474,6 +477,8 @@ v0.1 PSS 계획(수치는 계획값이며 v0.1 파일럿에서 실측해 갱신�
 ```
 
 ### 8.2 디렉터리 구조 (계획)
+
+[rev3] v0.1에서 실제로 만든 구조와 달라진 점은 §15.2에 있다. 아래는 v1.0까지의 계획이다.
 
 ```
 k8s-baseline-tests/
@@ -555,7 +560,8 @@ k8s-baseline-tests/
 | Kubescape v4.0.21 | `--use-artifacts-from <dir>`("Load artifacts from local directory. If not used will download them"), `--keep-local`(백엔드로 결과 보고 안 함), 사전 내려받기는 `kubescape download` | `cmd/scan/*.go`, `cmd/download/download.go` |
 | Checkov 3.4.11 | `--skip-download`("Do not download any data from Prisma Cloud"). API 키 없이 실행 | `checkov/common/util/ext_argument_parser.py` |
 | Kyverno CLI v1.20.0 | 기본값으로 클러스터·레지스트리 미접근(`--cluster`=false, `--registry`=false). 정책은 고정 커밋에서 미리 받아 로컬 경로로 넘긴다 | `commands/apply/command.go` |
-| kube-score, kube-linter, Polaris, kubesec, kubeconform | 규칙이 바이너리에 내장된 것으로 보이며 v0.1에서 네트워크 차단 컨테이너(`--network none`)로 실행해 확인한다. kubeconform은 스키마를 원격에서 받으므로 스키마 위치를 로컬 디렉터리로 지정한다 | ⚠️ 미확인(네트워크 차단 실행으로 v0.1에서 확인) |
+| [rev3] kube-score v1.20.0, kubeconform v0.8.0 | 네트워크를 막고 실행해도 정상 결과가 나온다 ✅(2026-11-29, macOS `sandbox-exec`로 외부 IP·유닉스 소켓 연결을 거부한 상태에서 40개 매니페스트 실행; 같은 정책에서 `curl`은 실패함을 함께 확인). kubeconform은 `-schema-location`을 `kbt fetch data`가 받은 로컬 스키마(yannh/kubernetes-json-schema@e62c03bd, v1.37.0-standalone-strict)로 지정한다. Kyverno CLI v1.20.0도 같은 조건에서 정상 실행 ✅ | 네트워크 차단 실행 |
+| kube-linter, Polaris, kubesec | 규칙이 바이너리에 내장된 것으로 보이나 v0.1에서는 실행하지 않았다(v0.3 도구). 다음 확인: v0.3에서 같은 네트워크 차단 실행 | ⚠️ 미확인 |
 
 ## 10. 언어와 도구 선택 근거
 
@@ -564,7 +570,7 @@ k8s-baseline-tests/
 | 근거 | 설명 |
 |---|---|
 | 오케스트레이션 성격 | 핵심 작업은 여러 CLI(helm, kind, kubectl, 정적 도구 10여 개)를 고정 버전으로 실행하고 결과를 정규화하는 것이다. 도구 대부분이 Go 바이너리지만 라이브러리로 링크할 필요가 없다 |
-| Kubernetes 연동 | 공식 Python 클라이언트(`kubernetes`, Apache-2.0)로 SAR, 이벤트 watch, Pod 상태를 조회한다. [rev2] 최신 릴리스 v37.0.3(2026-11-18) ✅. README 호환표는 "client 36.y.z: Kubernetes 1.36 (✓)"까지 있고, 클라이언트 주 버전 N이 Kubernetes 1.N을 대상으로 하는 규칙이 일관된다 ✅. v37이 1.37 대상이라는 것은 이 규칙에서 나온 추정이다 ⚠️(호환표 미갱신). v0.1에서 v37.x로 고정하고 SAR·watch 호출을 1.37 클러스터에서 시험한다 |
+| Kubernetes 연동 | 공식 Python 클라이언트(`kubernetes`, Apache-2.0)로 SAR, 이벤트 watch, Pod 상태를 조회한다. [rev2] 최신 릴리스 v37.0.3(2026-11-18) ✅. README 호환표는 "client 36.y.z: Kubernetes 1.36 (✓)"까지 있고, 클라이언트 주 버전 N이 Kubernetes 1.N을 대상으로 하는 규칙이 일관된다 ✅. v37이 1.37 대상이라는 것은 이 규칙에서 나온 추정이다 ⚠️(호환표 미갱신). v0.1에서 v37.x로 고정하고 SAR·watch 호출을 1.37 클러스터에서 시험한다. [rev3] v0.1 구현은 Python 클라이언트를 쓰지 않고 고정 버전 `kubectl`(v1.37.3, 체크섬 고정)을 subprocess로 호출한다. PSS 단계에는 SAR이 필요 없고 의존성을 줄이기 위해서다. RBAC 단계(v0.3)에서 클라이언트 도입을 다시 판단한다 |
 | 분석과 통계 | 클러스터 부트스트랩, 순열 검정, 표 집계를 같은 언어에서 처리(scipy, polars 등 후보) |
 | 일관성 | 별도 프로젝트 siem-bench와 같은 구조(uv, src 레이아웃, 실행 매니페스트)를 쓴다 |
 
@@ -631,6 +637,11 @@ k8s-baseline-tests/
 - 파일럿으로 p_d, ρ, 케이스당 시간 측정 → §6.6 표본 계산과 §7.5 규모 갱신.
 - 문헌 조사(§2.2), 남은 미확인 항목 해소: 호스트 커널의 사용자 네임스페이스 실행 시험, ct의 Helm 4 실행 시험, 내장 규칙 정적 도구의 네트워크 차단 실행, NSA/CISA PDF 수동 대조.
 - 정답 커밋 → 참조 Rego 커밋 순서 기록, 가설 판정 기준 고정.
+- [rev3] **구현 현황(2026-11-29)**:
+  - 구현: `specs/controls.yaml`(19개), 기준 픽스처 4개(프로파일 2 × 형태 2), 변이 연산자 39개(위반 23, 표기 변이 2, 음성 대조 14), 리소스 6종, 케이스 1,104개(음성 대조 33%), 케이스 JSON Schema, 오프라인 유효성 사전 검사, 정적 실행기 4개(kubeconform, kube-score, Kyverno CLI `pod-security-vpol`, 참조 평가기 `ref-pss`[sanity]) + 매핑표 + 기준선 잡음 자동 제외, §6.1 지표와 2단 클러스터 부트스트랩, §6.2–§6.3 지표 코드, 안전장치, kind 실행기·유효성 게이트(opt-in), 실행 매니페스트, 결정론 테스트, CI(오프라인 테스트 + 고정 도구 실행 + 수동 실행 kind 작업).
+  - 정답 커밋(`specs/`, `fixtures/`)이 참조 평가기 커밋보다 먼저다(커밋 순서로 기록).
+  - 미구현·미완: 실제 클러스터 런타임 실행과 유효성 게이트 실행(개발 호스트에 Docker 데몬 없음), 파일럿 기반 p_d·ρ·케이스당 시간 측정, Conftest 참조 Rego(파이썬 평가기로 대체, §15.1), 도구 "전체 규칙 활성" 설정, 도구 간 순열 검정의 보고서 연결, ct·helm-unittest 시험(Helm 렌더링을 쓰지 않으므로 해당 없음, §15.1), 사용자 네임스페이스 Pod 실행 시험, NSA/CISA PDF 대조, 체계적 문헌 조사, 외부 검토자 검토 기록.
+  - 따라서 v0.1 DoD("`kbt run experiments/v0.1-pss.yaml` 한 번으로 … D·BS·EG·PA·NA·κ·PABAK 표")는 **정적 부분만 충족**한다.
 - **DoD**: `kbt run experiments/v0.1-pss.yaml` 한 번으로 정적 도구별 F1과 프로파일 일치 조건의 D·BS·EG·PA·NA·κ·PABAK 표가 나온다. 같은 커밋에서 다시 실행하면 정적 수치는 동일하고 런타임 수치는 Flakiness 범위 안에서 동일하다. 외부 검토자 1인의 케이스 검토 기록이 있다.
 
 ### v0.2: NetworkPolicy와 어드미션
@@ -737,6 +748,16 @@ k8s-baseline-tests/
 | 정적–런타임 비교 선행 연구 유무 | [rev2] arXiv 구조화 검색 4개 질의(§2.2 검색 기록)에서 같은 비교를 한 연구는 찾지 못함. 학회 DB·인용 추적 미실시 | ⚠️ 미확인 (v0.1 체계적 조사) |
 | GPL 도구를 별도 프로세스로 실행할 때의 라이선스 영향 | 일반적 해석상 문제 없음 | ⚖️ |
 | CIS 조항 ID만 쓰는 대응표의 라이선스 영향 | 해석 필요 | ⚖️ |
+| [rev3] PSA v1.37.3 검사 목록 | 19개 검사(`policy/check_*.go`): Baseline 12, Restricted 7(`procMount_restricted` 포함, 최소 버전 1.35). Restricted 볼륨 허용 목록에 `image` 포함 | ✅ (소스, `?ref=v1.37.3`) |
+| [rev3] PSA v1.35+ 사용자 네임스페이스 완화 | `hostUsers: false`이면 procMount(Baseline), runAsNonRoot, runAsUser 검사 생략 | ✅ (소스) |
+| [rev3] 허용 sysctl v1.37 추가분 | `net.ipv4.tcp_slow_start_after_idle`, `net.ipv4.tcp_notsent_lowat`(1.37), `tcp_rmem`/`tcp_wmem`(1.32) | ✅ (소스 `check_sysctls.go`) |
+| [rev3] hostNetwork Pod의 hostPort 기본값 | `SetDefaults_Pod`가 hostPort=containerPort로 채움(Pod만, 템플릿 아님) | ✅ (소스 `pkg/apis/core/v1/defaults.go`) |
+| [rev3] 도구 릴리스와 체크섬 | kubeconform v0.8.0(2026-06-04), kube-score v1.20.0(2025-04-28), Kyverno v1.20.0(2026-11-12), kind v0.33.0, kubectl v1.37.3. 릴리스 자산 digest/`checksums.txt`/`dl.k8s.io` `.sha256`와 내려받은 파일의 SHA-256 일치 | ✅ (`specs/downloads.yaml`) |
+| [rev3] kyverno/policies 고정 커밋 | `39ad3cebdfcd9da4cd8129f36ae9b0f4016d5d27`(2026-11-27), `pod-security-vpol`은 `policies.kyverno.io/v1` ValidatingPolicy 19개(Baseline 12, Restricted 7), Apache-2.0 | ✅ |
+| [rev3] Kyverno CLI의 vpol 오프라인 실행 | `kyverno apply <정책 파일들> --resource … --policy-report --output-format json`이 클러스터 없이 동작. `-o json`은 v1.20.0에서 deprecated | ✅ (실행) |
+| [rev3] Kubernetes JSON schema 저장소 | yannh/kubernetes-json-schema, Apache-2.0, v1.37.0-standalone-strict 존재 | ✅ |
+| [rev3] kind 노드 이미지 digest | v1.37.0 `sha256:a1ed56cf…`, v1.36.4 `sha256:099e0493…`, v1.35.8 `sha256:07b2536e…` | ✅ (v0.33.0 릴리스 노트) |
+| [rev3] 런타임 단계 실제 동작 | 개발 호스트에 Docker 데몬이 없어 실행하지 못함. 다음 확인: Docker가 있는 호스트 또는 CI 수동 실행(`runtime-kind` 작업) | ⚠️ 미검증 |
 
 ## 14. 열린 질문
 
@@ -746,3 +767,37 @@ k8s-baseline-tests/
 4. 공개 차트에서 발견한 문제의 공개 절차(§11.1)를 어디까지 형식화할 것인가?
 5. CIS 대응표를 둘 것인가? 기본안은 선택 부록(조항 ID + 링크만)이다.
 6. 가설 판정 기준을 외부 시간 기록 저장소(OSF 등)에 등록할 것인가, 저장소 릴리스 태그로 충분한가?
+
+## 15. v0.1 구현과 설계의 차이 [rev3]
+
+### 15.1 바꾼 결정
+
+| 설계(rev2) | v0.1 구현 | 이유 | 다시 볼 시점 |
+|---|---|---|---|
+| 픽스처는 Helm 차트, `helm template`으로 렌더링 | 픽스처는 Pod 템플릿 YAML(`fixtures/pss/`), 생성기가 리소스 6종 매니페스트를 직접 만든다 | 변이가 Pod 템플릿 단위라 차트 템플릿이 정답에 기여하지 않고, 기본 경로에 Helm 바이너리 의존을 없앤다 | v0.3 공개 차트 코퍼스(렌더링이 필요해짐) |
+| 런타임 설치는 `helm install` | `kubectl apply`(케이스 네임스페이스 하나에 매니페스트 하나) | 위와 같음. 설치 후 판정 규칙(§7.4)은 같다 | v0.3 |
+| 참조 정적 기준선은 Conftest Rego | 파이썬 참조 평가기 `ref-pss`(`src/k8s_baseline_tests/pss.py`) | 레이블 교차 검사(`kbt lint-specs`)에 같은 평가기를 쓰려면 프로세스 안에서 도는 구현이 필요했다. sanity 전용이라는 위치는 같다 | 독립 작성자가 생기면 Rego 판을 따로 둔다 |
+| 이벤트 watch + ownerReferences 추적 | 네임스페이스 단위 polling(§7.4 [rev3]) | 케이스별 네임스페이스라 소유 체인 추적이 같은 결과를 준다고 판단. 실측 전이다 | 런타임 첫 실행 |
+| Kubernetes Python 클라이언트 | 고정 버전 `kubectl` subprocess | PSS 단계에 SAR이 필요 없다(§10 [rev3]) | v0.3 |
+| 기준선 잡음은 사람이 기준 차트를 고친 뒤 남는 것만 "기준 불일치" | 미변이 기준 케이스에서 comply 통제에 발화하면 자동으로 해당 (도구, 통제) 쌍을 채점에서 빼고 보고서에 적는다. 도구 명세에 선언한 불일치(kube-score `runAsUser`)도 같이 뺀다 | 기준 픽스처는 이미 PSS 준수로 고정돼 있어 남는 발화는 도구 기준 차이다 | — |
+| 정적 도구 4개에 Conftest 포함 | kubeconform, kube-score, Kyverno CLI, `ref-pss` | 위 Conftest 대체 | — |
+
+### 15.2 디렉터리 구조 (v0.1 실제)
+
+`specs/controls.yaml`, `specs/operators/pss.yaml`(변이 연산자), `specs/schemas/case.schema.json`, `specs/envs/{psa,deny-reasons}.yaml`, `specs/tools/*.yaml`, `specs/downloads.yaml`(네트워크 입력의 URL·SHA-256), `fixtures/pss/*.yaml`, `experiments/{sample,v0.1-pss,ci-mini}.yaml`, `kind/cluster.yaml`, `src/k8s_baseline_tests/{cli,cases,pss,specs,workloads,pipeline,report,fetch,util}.py`, `src/k8s_baseline_tests/{static,scoring,runtime}/`, `tests/`. §8.2의 `charts/`, `policies/`, `docker/`, `docs/`, `third_party/LICENSES/`, `CITATION.cff`는 만들지 않았다. 외부 정책·스키마·바이너리는 저장소에 두지 않고 `kbt fetch`로 `.cache/kbt/`에 받는다(복사한 서드파티 파일이 없어 `third_party/LICENSES/`가 필요 없다. 출처는 `NOTICE`).
+
+### 15.3 v0.1 정적 결과에서 나온 사실 (합성 픽스처 기준, 런타임 미측정)
+
+`experiments/v0.1-pss.yaml`, 1,104 케이스 × 19 통제(2026-11-29):
+
+- Kyverno CLI + `pod-security-vpol`: 커버리지 19/19, P=1.000, R=0.991, F1=0.995(95% CI [0.986, 0.999]). FN 24건은 모두 hostNetwork 케이스의 hostPorts다(§5.2 [rev3] 기본값 처리). 표기 변이(`drop: ["all"]`, `add: ["net_raw"]`)는 모두 위반으로 판정했고, 사용자 네임스페이스 완화도 PSA와 같게 처리했다.
+- kube-score v1.20.0 기본 검사: PSS 대응 규칙은 `container-security-context-privileged`(privileged)와 `container-security-context-user-group-id`(runAsUser, UID/GID ≥ 10000 요구라 기준 불일치로 제외)뿐이다. 채점된 통제는 privileged 하나(재현율 1.000), e2e 재현율 0.014.
+- kubeconform: PSS 통제와 대응하는 규칙이 없다(영 기준선). 1,104개 모두 스키마 유효.
+- 이 수치는 H1의 정적 쪽 절반이다. 정적–런타임 차이(RQ3)는 런타임 실측 뒤에만 말할 수 있다.
+
+### 15.4 남은 미검증 항목 (v0.1)
+
+- 런타임 단계 전체(kind 실행기, 유효성 게이트, 판정 규칙의 실제 메시지 형식, 대기 상한): 코드와 단위 테스트만 있다. 다음 확인: Docker가 있는 호스트 또는 CI `runtime-kind` 수동 실행.
+- 사용자 네임스페이스 Pod 실행(§5.2): 런타임 단계와 함께 확인.
+- agnhost 하위 명령(`serve-hostname`, `dns-suffix`, `pause`)이 기준 픽스처에서 정상 실행되는지: 런타임 단계와 함께 확인(어드미션 판정에는 영향 없음).
+- 나머지는 §12 v0.1 [rev3] 미구현 목록과 §13의 ⚠️ 항목.
