@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runtime:
+        description: "Also run the opt-in kind runtime job (ci-mini)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# No job uses secrets. Network is used only by `kbt fetch` (pinned URLs, SHA-256 checked)
+# and by the runner image pulls of the opt-in kind job.
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.12.19"
+      - name: Install (locked)
+        run: uv sync --locked --python ${{ matrix.python }}
+      - name: Tests (offline, local fixtures only)
+        run: uv run --python ${{ matrix.python }} pytest
+      - name: Sample run (offline)
+        run: |
+          uv run --python ${{ matrix.python }} kbt lint-specs
+          uv run --python ${{ matrix.python }} kbt run experiments/sample.yaml --out results/sample
+          cat results/sample/report.md
+
+  static-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.12.19"
+      - run: uv sync --locked
+      - name: Fetch pinned tools and data (network, checksum-verified)
+        run: |
+          uv run kbt fetch tools
+          uv run kbt fetch data
+      - name: Real tools reproduce the recorded outputs
+        run: KBT_TOOLS_TESTS=1 uv run pytest -m tools
+      - name: Full v0.1 static run
+        run: |
+          uv run kbt run experiments/v0.1-pss.yaml --out results/v0.1-pss
+          cat results/v0.1-pss/report.md
+
+  runtime-kind:
+    if: github.event_name == 'workflow_dispatch' && inputs.runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.12.19"
+      - run: uv sync --locked
+      - name: Fetch pinned kind and kubectl
+        run: uv run kbt fetch runtime-tools
+      - name: Create local kind cluster
+        run: uv run kbt cluster up
+      - name: ci-mini runtime (opt-in)
+        run: KBT_KIND_TESTS=1 uv run pytest -m kind -rs
+      - name: Delete cluster
+        if: always()
+        run: uv run kbt cluster down

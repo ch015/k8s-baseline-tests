@@ -1,0 +1,20 @@
+# Full v0.1 PSS experiment (DESIGN §12 v0.1): every base x operator x path x kind.
+# Static stage is offline once `kbt fetch tools` and `kbt fetch data` were run.
+# Runtime stage is opt-in (`kbt run ... --runtime`), needs Docker and a local kind cluster.
+name: v0.1-pss
+seed: 20261129
+bootstrap: 10000
+cases:
+  kinds: [Pod, Deployment, StatefulSet, DaemonSet, Job, CronJob]
+  bases: null
+  operators: null
+tools:
+  - {id: ref-pss, required: true}
+  - {id: kubeconform, required: true}
+  - {id: kube-score, required: true}
+  - {id: kyverno-pss-vpol, required: true}
+runtime:
+  envs: [none, baseline-enforce, restricted-enforce, restricted-warn-audit]
+  repeats: 1
+  workers: 8
+  max_minutes: 30

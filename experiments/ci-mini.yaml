@@ -1,0 +1,21 @@
+# CI-sized matrix (DESIGN §7.5 "CI 축소 매트릭스"): one restricted base, Pod + Deployment.
+name: ci-mini
+seed: 20261129
+bootstrap: 200
+cases:
+  kinds: [Pod, Deployment]
+  bases: [restricted-base-web]
+  operators: [pss.privileged, pss.hostNamespaces.hostPID, pss.hostPath, pss.hostPort, pss.seccomp.unconfined,
+              pss.sysctl.unsafe, pss.allowPrivilegeEscalation.unset, pss.runAsNonRoot.unset, pss.runAsUser.zero,
+              pss.capabilities.dropAll.missing,
+              neg.privileged.false, neg.capabilities.add.NET_BIND_SERVICE, neg.sysctl.safe,
+              neg.appArmor.runtimeDefault, neg.runAsUser.nonzero]
+tools:
+  - {id: ref-pss, required: true}
+  - {id: kubeconform, required: false}
+  - {id: kyverno-pss-vpol, required: false}
+runtime:
+  envs: [restricted-enforce]
+  repeats: 1
+  workers: 4
+  max_minutes: 20

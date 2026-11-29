@@ -1,0 +1,24 @@
+# Offline sample: small subset, runs on a fresh clone with no network, Docker or cluster.
+# External tools are optional here: they run if `kbt fetch tools && kbt fetch data`
+# was done, and are reported as "skipped" otherwise.
+name: sample
+seed: 20261129
+bootstrap: 500
+cases:
+  kinds: [Pod, Deployment, CronJob]
+  bases: [baseline-base-web, restricted-base-worker]
+  operators: [pss.privileged, pss.hostNamespaces.hostNetwork, pss.capabilities.add.NET_RAW,
+              pss.capabilities.add.lowercase, pss.procMount.unmasked, pss.runAsUser.zero,
+              pss.seccomp.unset, pss.capabilities.drop.lowercase,
+              neg.capabilities.add.NET_BIND_SERVICE, neg.sysctl.v137, neg.seccomp.runtimeDefault.container,
+              neg.runAsUser.nonzero]
+tools:
+  - {id: ref-pss, required: true}
+  - {id: kubeconform, required: false}
+  - {id: kube-score, required: false}
+  - {id: kyverno-pss-vpol, required: false}
+runtime:
+  envs: [none, baseline-enforce, restricted-enforce, restricted-warn-audit]
+  repeats: 1
+  workers: 4
+  max_minutes: 30
