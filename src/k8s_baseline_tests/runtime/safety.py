@@ -1,6 +1,8 @@
 """Local-kind-only safety interlock (DESIGN §11.1). All three checks must pass.
 
-1. The kubeconfig context is `kind-<name>` and `kind get clusters` lists <name>.
+1. kbt's kubeconfig has a context `kind-<name>` and `kind get clusters` lists <name>.
+   (Every kubectl call passes `--context kind-<name>`, so the *current* context
+   does not matter; requiring it made a second local cluster unusable.)
 2. The API server host is a loopback address (127.0.0.1 or ::1).
 3. The cluster's node names equal the local kind node containers of <name>.
 
@@ -37,11 +39,11 @@ def check_local_kind(cluster: str, *, kubectl: str = "kubectl", kind: str = "kin
     problems = []
     context = f"kind-{cluster}"
     try:
-        current = run([kubectl, "config", "current-context"]).strip()
+        contexts = run([kubectl, "config", "get-contexts", "-o", "name"]).split()
     except RuntimeError as e:
-        return [f"cannot read kubeconfig context: {e}"]
-    if current != context:
-        problems.append(f"current context is {current!r}, expected {context!r}")
+        return [f"cannot read kubeconfig contexts: {e}"]
+    if context not in contexts:
+        problems.append(f"kubeconfig has no context {context!r} (has {sorted(contexts)})")
     try:
         clusters = run([kind, "get", "clusters"]).split()
     except RuntimeError as e:

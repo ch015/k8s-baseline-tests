@@ -56,7 +56,7 @@ def test_decide_workload_allow_and_undecided(rules):
 class FakeRun:
     def __init__(self, **over):
         self.out = {
-            "current-context": "kind-kbt-v01\n",
+            "get-contexts": "kind-kbt-v01\n",
             "get clusters": "kbt-v01\nother\n",
             "view": "https://127.0.0.1:43210",
             "get nodes": "kbt-v01-control-plane",
@@ -85,9 +85,16 @@ def test_safety_renamed_context_pointing_elsewhere():
 
 
 def test_safety_wrong_context_and_missing_cluster():
-    run = FakeRun(**{"current-context": "prod-admin\n", "get clusters": "other\n"})
+    run = FakeRun(**{"get-contexts": "prod-admin\n", "get clusters": "other\n"})
     problems = safety.check_local_kind("kbt-v01", run=run)
-    assert any("current context" in p for p in problems) and any("not found" in p for p in problems)
+    assert any("no context 'kind-kbt-v01'" in p for p in problems) and any("not found" in p for p in problems)
+
+
+def test_safety_second_local_cluster_does_not_need_current_context():
+    """Regression (first real run): with kbt-v01 and kbt-np-calico in kbt's kubeconfig the
+    interlock refused kbt-v01 because the current context was the newer cluster."""
+    run = FakeRun(**{"get-contexts": "kind-kbt-np-calico\nkind-kbt-v01\n"})
+    assert safety.check_local_kind("kbt-v01", run=run) == []
 
 
 def test_safety_hostname_is_not_trusted():
@@ -100,5 +107,5 @@ def test_safety_ipv6_loopback_ok():
 
 
 def test_safety_kubectl_failure():
-    problems = safety.check_local_kind("kbt-v01", run=FakeRun(**{"current-context": RuntimeError("no config")}))
+    problems = safety.check_local_kind("kbt-v01", run=FakeRun(**{"get-contexts": RuntimeError("no config")}))
     assert problems and "kubeconfig" in problems[0]
