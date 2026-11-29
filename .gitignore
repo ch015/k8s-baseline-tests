@@ -1,0 +1,22 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+
+# Downloaded tools, schemas, policies (fetched with checksums; see `kbt fetch`)
+/.cache/
+
+# Run outputs (never committed; see DESIGN.md §9.2)
+/results/
+
+# Secrets (none are needed in v0.1)
+.env
+.env.*
+!.env_template
+
+# OS
+.DS_Store

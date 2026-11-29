@@ -1,0 +1,33 @@
+[project]
+name = "k8s-baseline-tests"
+version = "0.1.0"
+description = "Mutation-based benchmark comparing static Kubernetes security checks with runtime enforcement (v0.1: Pod Security Standards)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "ch015" }]
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "pyyaml==6.0.3",
+    "jsonschema==4.25.1",
+]
+
+[project.scripts]
+kbt = "k8s_baseline_tests.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest==8.4.2",
+]
+
+[build-system]
+requires = ["uv_build==0.12.19"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "tools: runs pinned external static tools (opt-in: KBT_TOOLS_TESTS=1, binaries from `kbt fetch`)",
+    "kind: needs a local kind cluster and Docker (opt-in: KBT_KIND_TESTS=1)",
+]

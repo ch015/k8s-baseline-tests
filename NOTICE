@@ -1,0 +1,34 @@
+k8s-baseline-tests
+Copyright (c) 2026 CH015
+
+This repository is licensed under the MIT License (see LICENSE).
+
+Third-party material is NOT redistributed in this repository. The items
+below are downloaded on demand by `kbt fetch` into .cache/ (git-ignored),
+pinned by version or commit and verified by SHA-256 (specs/downloads.yaml).
+Each item stays under its own license.
+
+- kubeconform v0.8.0 (Apache-2.0), https://github.com/yannh/kubeconform
+- Kubernetes JSON schemas, yannh/kubernetes-json-schema at commit
+  e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1 (Apache-2.0),
+  https://github.com/yannh/kubernetes-json-schema
+- kube-score v1.20.0 (MIT), https://github.com/zegl/kube-score
+- Kyverno CLI v1.20.0 (Apache-2.0), https://github.com/kyverno/kyverno
+- kyverno/policies at commit 39ad3cebdfcd9da4cd8129f36ae9b0f4016d5d27,
+  directory pod-security-vpol (Apache-2.0), https://github.com/kyverno/policies
+- kind v0.33.0 and kubectl v1.37.3 (Apache-2.0), used only by the opt-in
+  runtime stage.
+
+Derived knowledge, not copied code:
+
+- src/k8s_baseline_tests/pss.py re-implements the Pod Security Standards
+  checks from the Kubernetes documentation and from the behaviour of
+  k8s.io/pod-security-admission v1.37.3 (Apache-2.0). No source code was
+  copied; control IDs reuse the upstream check IDs so results can be
+  compared with PSA messages.
+
+Recorded tool outputs:
+
+- tests/fixtures/tool-outputs/ holds outputs of the tools above, run on
+  fixtures written for this project. Only rule identifiers, results and
+  resource keys are kept; tool and policy message texts are removed.
