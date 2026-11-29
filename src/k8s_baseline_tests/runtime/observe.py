@@ -33,22 +33,39 @@ def classify(message: str, rules: list[ReasonRule]) -> str:
     return "other"
 
 
-def decide_apply_failure(stderr: str, rules: list[ReasonRule]) -> tuple[str, str]:
-    """The API rejected the object itself. Returns (result, reason)."""
-    reason = classify(stderr, rules)
+ADMISSION_REASONS = frozenset({"psa", "kyverno", "gatekeeper", "other-admission"})
+
+
+def outcome_for(message: str, rules: list[ReasonRule], *, denied: str) -> tuple[str, str]:
+    """Map a failure message to (result, reason).
+
+    Only admission rejections count as denials (DESIGN §6: reason ∈ {psa, kyverno,
+    gatekeeper, other-admission}). API validation is "invalid". Anything else
+    (connection refused, terminating namespace, timeouts, missing objects, quota)
+    is an "error" and leaves the enforcement denominators.
+    """
+    reason = classify(message, rules)
     if reason == "invalid":
         return "invalid", "invalid"
-    return "deny", reason
+    if reason in ADMISSION_REASONS:
+        return denied, reason
+    return "error", reason
+
+
+def decide_apply_failure(stderr: str, rules: list[ReasonRule]) -> tuple[str, str]:
+    """The API call creating the object failed. Returns (result, reason)."""
+    return outcome_for(stderr, rules, denied="deny")
 
 
 def failed_create_events(events: dict[str, Any]) -> list[str]:
-    msgs = []
-    for ev in events.get("items") or []:
-        if ev.get("type") == "Warning" and str(ev.get("reason", "")).startswith("FailedCreate"):
-            msgs.append(ev.get("message", ""))
-    # StatefulSet records reason "FailedCreate" via recordPodEvent; other controllers
-    # use FailedCreatePodReason == "FailedCreate". Both match the prefix above.
-    return msgs
+    """Messages of Warning events whose reason is exactly FailedCreate.
+
+    StatefulSet (recordPodEvent: "Failed" + "Create") and the shared
+    controller_utils path (FailedCreatePodReason) both use "FailedCreate".
+    kubelet reasons such as FailedCreatePodSandBox are not admission results.
+    """
+    return [ev.get("message", "") for ev in events.get("items") or []
+            if ev.get("type") == "Warning" and ev.get("reason") == "FailedCreate"]
 
 
 def decide_workload(pods: dict[str, Any], events: dict[str, Any], rules: list[ReasonRule]
@@ -61,8 +78,6 @@ def decide_workload(pods: dict[str, Any], events: dict[str, Any], rules: list[Re
     if items:
         return "allow", None, f"{len(items)} pod(s) created"
     for msg in failed_create_events(events):
-        reason = classify(msg, rules)
-        if reason == "invalid":
-            return "invalid", "invalid", msg
-        return "deferred-deny", reason, msg
+        result, reason = outcome_for(msg, rules, denied="deferred-deny")
+        return result, reason, msg
     return None
