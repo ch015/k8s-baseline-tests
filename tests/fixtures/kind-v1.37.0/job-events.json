@@ -1,0 +1,30 @@
+{
+ "apiVersion": "v1",
+ "items": [
+  {
+   "apiVersion": "v1",
+   "count": 1,
+   "involvedObject": {
+    "apiVersion": "batch/v1",
+    "kind": "Job",
+    "name": "w",
+    "namespace": "kbt-fixture-job"
+   },
+   "kind": "Event",
+   "message": "Error creating: pods \"w-wwnnz\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"app\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"app\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"app\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"app\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")",
+   "metadata": {
+    "name": "w.18eca52c0b127372",
+    "namespace": "kbt-fixture-job"
+   },
+   "reason": "FailedCreate",
+   "reportingComponent": "job-controller",
+   "reportingInstance": "",
+   "source": {
+    "component": "job-controller"
+   },
+   "type": "Warning"
+  }
+ ],
+ "kind": "List",
+ "metadata": {}
+}

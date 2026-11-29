@@ -18,6 +18,13 @@ Each item stays under its own license.
   directory pod-security-vpol (Apache-2.0), https://github.com/kyverno/policies
 - kind v0.33.0 and kubectl v1.37.3 (Apache-2.0), used only by the opt-in
   runtime stage.
+- Calico v3.33.1 manifest (Apache-2.0), https://github.com/projectcalico/calico,
+  manifests/calico.yaml at tag v3.33.1, used only by the opt-in NetworkPolicy
+  stage (`kbt fetch cni`); its container images are pulled from quay.io by
+  digest (specs/envs/cni.yaml).
+- Container images pulled by the local kind cluster at run time (not stored
+  here): kindest/node v1.37.0 (Apache-2.0) and
+  registry.k8s.io/e2e-test-images/agnhost 2.66.1 (Apache-2.0), both by digest.
 
 Derived knowledge, not copied code:
 
@@ -28,6 +35,12 @@ Derived knowledge, not copied code:
   compared with PSA messages.
 
 Recorded tool outputs:
+
+- tests/fixtures/kind-v1.37.0/ holds kubectl v1.37.3 / kube-apiserver
+  v1.37.0 output (stderr, events and pod lists) for this project's own
+  manifests on a local kind cluster, captured by
+  scripts/capture_kind_fixtures.py; uids, timestamps and managedFields removed.
+  Message texts are kept because the decision rules under test parse them.
 
 - tests/fixtures/tool-outputs/ holds outputs of the tools above, run on
   fixtures written for this project. Only rule identifiers, results and

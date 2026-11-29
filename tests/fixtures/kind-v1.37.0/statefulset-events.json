@@ -1,0 +1,30 @@
+{
+ "apiVersion": "v1",
+ "items": [
+  {
+   "apiVersion": "v1",
+   "count": 6,
+   "involvedObject": {
+    "apiVersion": "apps/v1",
+    "kind": "StatefulSet",
+    "name": "w",
+    "namespace": "kbt-fixture-statefulset"
+   },
+   "kind": "Event",
+   "message": "Create Pod w-0 in StatefulSet w failed error: pods \"w-0\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"app\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"app\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"app\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"app\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")",
+   "metadata": {
+    "name": "w.18eca52360a1e6bb",
+    "namespace": "kbt-fixture-statefulset"
+   },
+   "reason": "FailedCreate",
+   "reportingComponent": "statefulset-controller",
+   "reportingInstance": "",
+   "source": {
+    "component": "statefulset-controller"
+   },
+   "type": "Warning"
+  }
+ ],
+ "kind": "List",
+ "metadata": {}
+}

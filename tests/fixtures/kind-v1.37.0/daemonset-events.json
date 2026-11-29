@@ -1,0 +1,99 @@
+{
+ "apiVersion": "v1",
+ "items": [
+  {
+   "apiVersion": "v1",
+   "count": 1,
+   "involvedObject": {
+    "apiVersion": "apps/v1",
+    "kind": "DaemonSet",
+    "name": "w",
+    "namespace": "kbt-fixture-daemonset"
+   },
+   "kind": "Event",
+   "message": "Error creating: pods \"w-tr5c5\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"app\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"app\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"app\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"app\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")",
+   "metadata": {
+    "name": "w.18eca52bfd55cc19",
+    "namespace": "kbt-fixture-daemonset"
+   },
+   "reason": "FailedCreate",
+   "reportingComponent": "daemonset-controller",
+   "reportingInstance": "",
+   "source": {
+    "component": "daemonset-controller"
+   },
+   "type": "Warning"
+  },
+  {
+   "apiVersion": "v1",
+   "count": 1,
+   "involvedObject": {
+    "apiVersion": "apps/v1",
+    "kind": "DaemonSet",
+    "name": "w",
+    "namespace": "kbt-fixture-daemonset"
+   },
+   "kind": "Event",
+   "message": "Error creating: pods \"w-wzlc6\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"app\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"app\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"app\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"app\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")",
+   "metadata": {
+    "name": "w.18eca52bfd847104",
+    "namespace": "kbt-fixture-daemonset"
+   },
+   "reason": "FailedCreate",
+   "reportingComponent": "daemonset-controller",
+   "reportingInstance": "",
+   "source": {
+    "component": "daemonset-controller"
+   },
+   "type": "Warning"
+  },
+  {
+   "apiVersion": "v1",
+   "count": 1,
+   "involvedObject": {
+    "apiVersion": "apps/v1",
+    "kind": "DaemonSet",
+    "name": "w",
+    "namespace": "kbt-fixture-daemonset"
+   },
+   "kind": "Event",
+   "message": "Error creating: pods \"w-t4pkh\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"app\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"app\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"app\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"app\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")",
+   "metadata": {
+    "name": "w.18eca52bfdda7c09",
+    "namespace": "kbt-fixture-daemonset"
+   },
+   "reason": "FailedCreate",
+   "reportingComponent": "daemonset-controller",
+   "reportingInstance": "",
+   "source": {
+    "component": "daemonset-controller"
+   },
+   "type": "Warning"
+  },
+  {
+   "apiVersion": "v1",
+   "count": 1,
+   "involvedObject": {
+    "apiVersion": "apps/v1",
+    "kind": "DaemonSet",
+    "name": "w",
+    "namespace": "kbt-fixture-daemonset"
+   },
+   "kind": "Event",
+   "message": "Error creating: pods \"w-wsj7k\" is forbidden: violates PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"app\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"app\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"app\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"app\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")",
+   "metadata": {
+    "name": "w.18eca52bff3fd06f",
+    "namespace": "kbt-fixture-daemonset"
+   },
+   "reason": "FailedCreate",
+   "reportingComponent": "daemonset-controller",
+   "reportingInstance": "",
+   "source": {
+    "component": "daemonset-controller"
+   },
+   "type": "Warning"
+  }
+ ],
+ "kind": "List",
+ "metadata": {}
+}
