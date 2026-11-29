@@ -459,3 +459,17 @@ def test_yaml_dump_quotes_yaml11_booleans():
     out = dump_yaml({"a": "y", "b": "No", "c": "on", "d": "yx", "e": True})
     assert yaml.safe_load(out) == {"a": "y", "b": "No", "c": "on", "d": "yx", "e": True}
     assert "a: 'y'" in out and "d: yx" in out and "e: true" in out
+
+
+def test_mismatch_excluded_rule_that_fired_is_criteria_mismatch(root):
+    """Regression (fresh-clone run): kube-score flags runAsUser but the rule is a declared
+    criteria mismatch, so ŝ=0; the cause was reported as unparsed_psa_message."""
+    checks = psa_diff.load_checks(root)
+    envs = {"restricted-enforce": {"enforce_profile": "restricted"}}
+    recs = [{"id": "u", "kind": "Pod", "operator": "pss.runAsUser.zero", "profile_labels": {"restricted": "violate"}}]
+    r = {("u", "restricted-enforce"): {"result": "deny"}}
+    obs = [{"case": "u", "env": "restricted-enforce", "repeat": 0, "warnings": [],
+            "message": 'violates PodSecurity "restricted:latest": runAsUser=0 (container "app" must not set runAsUser=0)'}]
+    rows = mismatch.rows(recs, envs, r, obs, {"k": {"u": {"runAsUser": "flag"}}}, {"k": {"u": {"restricted": 0}}},
+                         {"k": {"runAsUser": "UID >= 10000"}}, checks)
+    assert rows[0]["psa_controls"] == {"runAsUser": "excluded"} and rows[0]["cause"] == "criteria_mismatch"

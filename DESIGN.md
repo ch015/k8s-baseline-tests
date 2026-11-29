@@ -854,20 +854,21 @@ k8s-baseline-tests/
 | restricted-warn-audit | 1,104 | allow 1,104 | N/A | N/A | 0 | 1.000 | 0 |
 
 - 유효성 게이트 1,104/1,104 통과. 거부 원인은 모두 `psa`. Deferred Failure Rate 0.833 = 리소스 6종 중 Pod를 뺀 5종이 모두 지연 실패이기 때문이다(종류별 Pod 0, 나머지 1.0).
-- 정적–런타임(프로파일 일치): Kyverno CLI와 `ref-pss`는 두 환경 모두 D = 0(κ = PABAK = 1). kube-score는 Blind-Spot Rate 0.927(baseline)·0.959(restricted), kubeconform은 1.000이고, 불일치는 모두 "도구에 해당 규칙 없음(no_rule)"이다. Enforcement-Gap은 어느 도구에서도 0건이다.
+- 정적–런타임(프로파일 일치): Kyverno CLI와 `ref-pss`는 두 환경 모두 D = 0(κ = PABAK = 1). kube-score는 Blind-Spot Rate 0.927(baseline)·0.959(restricted), kubeconform은 1.000이다. 불일치 원인은 "도구에 해당 규칙 없음(no_rule)"이 대부분이고, kube-score restricted의 30건은 `pss.runAsUser.zero` 케이스로 규칙은 발동했지만 선언된 기준 불일치(UID ≥ 10000 요구)라 채점에서 빠진 것(criteria_mismatch)이다. Enforcement-Gap은 어느 도구에서도 0건이다.
 - 이 결과는 정적 도구 중 PSS 정책 엔진(Kyverno `pod-security-vpol`)이 PSA와 같은 판정을 낸다는 것이며, H1("정책 엔진 기준선 D ≥ 0.05")은 이 합성 행렬에서는 **기각 방향**이다(D = 0, CI 계산은 v0.3 이후 그룹 단위로). 다만 기준 차트·연산자를 한 사람이 만들었고(§5.4 [rev4]), 공개 차트에서는 다를 수 있다(v0.3).
 
 ### 16.3 첫 실행에서 드러난 문제와 수정
 
 | 문제 | 영향 | 수정 | 회귀 테스트 |
 |---|---|---|---|
-| 런타임 메시지를 500자에서 자름 | 검사가 여러 개인 PSA 거부 문구(5,296 중 498건)가 잘려 PSA 차등 대조에 미분류 요약(`seccompP…`)과 kube-score 불일치 원인 `unparsed_psa_message` 30건이 생김 | 4,000자 보존 | `test_long_psa_message_is_kept_beyond_500_chars` |
+| 런타임 메시지를 500자에서 자름 | 검사가 여러 개인 PSA 거부 문구(5,296 중 498건)가 잘려 PSA 차등 대조에 미분류 요약(`seccompP…`)이 생김 | 4,000자 보존 | `test_long_psa_message_is_kept_beyond_500_chars` |
+| 불일치 원인 판정이 "규칙이 발동함"을 "선언된 기준 불일치로 제외됨"보다 먼저 봄 | kube-score `runAsUser`(발동했지만 채점 제외) 30건이 원인 없음(`unparsed_psa_message`)으로 분류됨. 처음엔 메시지 절단 탓으로 보았으나 수정된 코드로 새 clone에서 다시 실행해도 남아 원인을 찾음 | 제외 여부를 먼저 판정 → `criteria_mismatch` | `test_mismatch_excluded_rule_that_fired_is_criteria_mismatch` |
 | `--observations`가 `--out` 안의 파일을 읽기 전에 지움, 지운 뒤 다시 쓰지 않음 | 같은 디렉터리에서 재채점하면 입력 유실 | 먼저 읽고, 재채점 입력을 `--out`에 다시 기록 | `test_replay_reads_observations_inside_out_before_clearing` |
 | YAML 덤프가 문자열 `y`를 따옴표 없이 씀 | go-yaml v2(kubectl, kube-score)가 bool로 읽음. NetworkPolicy 레이블 `kbt-np: y`에서 kube-score 실패 | YAML 1.1 bool 문자열은 따옴표 | `test_yaml_dump_quotes_yaml11_booleans` (PSS 매니페스트 해시 1,104개 불변) |
 | 안전장치가 현재 컨텍스트를 요구 | 클러스터 두 개를 쓰면 먼저 만든 쪽이 거부됨 | 컨텍스트 존재 검사 | `test_safety_second_local_cluster_does_not_need_current_context` |
 | PSA 경고는 워크로드의 기본값 처리 전 템플릿을 평가 | 경고만 쓰면 hostNetwork 워크로드 20건이 hostPorts를 놓친 것처럼 보임 | restricted 차등 대조에 enforce 거부 문구 합침, 경고만의 결과는 따로 보고 | `test_psa_restricted_joins_enforce_denial_with_template_warning` |
 
-판정 규칙(§7.4) 자체는 실제 출력에서 고칠 곳이 없었다(§7.4 [rev5]). 위 표의 앞 2건 때문에, 이 문서와 README의 PSS 수치는 수정된 코드로 새 clone에서 다시 실행한 결과로 확정한다(README "v0.2 결과").
+판정 규칙(§7.4) 자체는 실제 출력에서 고칠 곳이 없었다(§7.4 [rev5]). 위 표의 앞 3건 때문에, 이 문서와 README의 PSS 수치는 수정된 코드로 새 clone에서 다시 실행한 결과로 확정한다(README "v0.2 결과").
 
 ### 16.4 NetworkPolicy 결과 (9 케이스 × 24 셀 × 반복 3)
 

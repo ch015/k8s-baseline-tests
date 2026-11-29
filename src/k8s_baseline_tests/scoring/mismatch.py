@@ -55,8 +55,10 @@ def rows(records: list[dict[str, Any]], envs: dict[str, Any], r: dict[tuple[str,
                         base_ctls = [c for c, ov in checks["restricted_overrides"].items() if ov == ctl] if p == "restricted" else []
                         cands = [ctl, *base_ctls]
                         st = [tools_s[tid][cid].get(c) for c in cands if tools_s[tid][cid].get(c)]
-                        status = "flag" if "flag" in st else "error" if "error" in st else \
-                            "excluded" if any(c in excluded[tid] for c in cands) else \
+                        # a declared criteria mismatch is excluded from ŝ even when the rule fired,
+                        # so it is checked before "flag"
+                        status = "excluded" if any(c in excluded[tid] for c in cands) else \
+                            "flag" if "flag" in st else "error" if "error" in st else \
                             "pass" if "pass" in st else "unsupported"
                         per[ctl] = status
                     row["type"] = "blind-spot"

@@ -119,7 +119,7 @@ uv run kbt cluster down && uv run kbt cluster down --cluster kbt-np-calico
 | restricted-warn-audit | allow 1,104 | N/A | N/A | 0 | 1.000 | 0 |
 
 - 유효성 게이트는 1,104/1,104 통과, error·invalid 0건. Flakiness는 10% 표본(110 케이스)을 3회 반복한 값입니다. Deferred Failure Rate 0.833은 Pod를 뺀 워크로드 5종이 모두 "객체는 생기고 Pod만 거부"되기 때문입니다.
-- 정적–런타임(프로파일 일치, DESIGN §6.3): Kyverno CLI는 두 환경 모두 불일치 0(κ = PABAK = 1). kube-score의 Blind-Spot Rate는 0.927(baseline)·0.959(restricted), kubeconform은 1.000이며, 원인은 모두 "도구에 해당 규칙 없음"입니다. 정적이 위반이라 했는데 런타임이 허용한 경우(Enforcement-Gap)는 0건입니다.
+- 정적–런타임(프로파일 일치, DESIGN §6.3): Kyverno CLI는 두 환경 모두 불일치 0(κ = PABAK = 1). kube-score의 Blind-Spot Rate는 0.927(baseline)·0.959(restricted), kubeconform은 1.000이며, 원인은 대부분 "도구에 해당 규칙 없음"이고, kube-score restricted의 30건은 runAsUser 규칙이 발동했지만 기준 불일치로 채점에서 빠진 경우입니다. 정적이 위반이라 했는데 런타임이 허용한 경우(Enforcement-Gap)는 0건입니다.
 - **PSA 차등 대조**: PSA가 거부·경고 문구에 적은 검사를 통제 레이블과 케이스마다 비교했습니다. baseline·restricted 모두 1,104/1,104 일치합니다. 경고 문구만 보면 restricted는 1,084/1,104입니다. PSA가 워크로드에 대해 기본값 처리 전 Pod 템플릿으로 경고해서, hostNetwork 워크로드 20건의 hostPorts가 경고에는 빠지고 실제 Pod 거부에는 들어가기 때문입니다.
 - **파일럿(`kbt pilot`)**: Kyverno ↔ kube-score의 판정 불일치율 p_d = 0.908, 변이 그룹 내 상관 ρ = 1.0입니다(기준 차트 하나만 써도 0.900, 1.0). 정적 도구는 결정론적이라 같은 연산자의 경로·리소스 변형에서 판정이 같고, 독립 단위는 사실상 변이 그룹(80개)입니다. 재현율 차이 0.1을 검출하려면(p_d = 0.15 가정) 그룹 약 118개가 필요해, 현재 행렬은 작은 도구 간 차이를 비교하기엔 부족합니다(DESIGN §6.6 [rev5]).
 - **작업당 시간**: 중앙값 0.31초, 평균 2.17초. StatefulSet이 평균 8.6초(p95 35.8초)로 가장 느립니다. 설계 단계 가정(케이스당 15초, 2.4시간)보다 훨씬 빨랐습니다(DESIGN §7.5 [rev5]).
@@ -137,7 +137,7 @@ uv run kbt cluster down && uv run kbt cluster down --cluster kbt-np-calico
 
 ### 첫 실클러스터 실행에서 찾아 고친 문제
 
-메시지 500자 절단(PSA 문구 498건이 잘림), 재채점이 `--out` 안의 입력을 지움, YAML `y`가 Go 쪽에서 bool로 읽힘, 클러스터 두 개일 때 안전장치가 먼저 만든 클러스터를 거부. 모두 회귀 테스트가 있습니다(DESIGN §16.3). 판정 규칙(§7.4)은 실제 출력에서 고칠 곳이 없었습니다.
+메시지 500자 절단(PSA 문구 498건이 잘림), 재채점이 `--out` 안의 입력을 지움, 불일치 원인 분류에서 채점 제외 규칙을 "발동"으로 먼저 봄, YAML `y`가 Go 쪽에서 bool로 읽힘, 클러스터 두 개일 때 안전장치가 먼저 만든 클러스터를 거부. 모두 회귀 테스트가 있습니다(DESIGN §16.3). 판정 규칙(§7.4)은 실제 출력에서 고칠 곳이 없었습니다.
 
 ## 왜 필요한가
 
