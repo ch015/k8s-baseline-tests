@@ -1,0 +1,12 @@
+# Zero baseline (DESIGN §7.2-1): schema validation only, maps to no PSS control.
+id: kubeconform
+kind: binary
+role: zero-baseline
+version: v0.8.0
+binary: kubeconform
+version_args: ["-v"]
+# Placeholders {schemas} and {policies} are replaced literally (no other templating).
+# Offline: schemas are fetched by `kbt fetch` and read from a local directory.
+args: ["-strict", "-summary", "-output", "json", "-kubernetes-version", "1.37.0",
+       "-schema-location", "{schemas}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json"]
+mapping: {}

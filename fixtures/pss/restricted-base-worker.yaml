@@ -1,0 +1,53 @@
+# Base fixture (MIT). Init + main + sidecar, emptyDir and downwardAPI volumes,
+# complies with PSS Restricted.
+name: restricted-base-worker
+profile: restricted
+shape: worker
+description: Worker with init container, main container and sidecar hardened to PSS Restricted.
+violates: []
+pod_template:
+  metadata:
+    labels: {app.kubernetes.io/name: kbt-worker}
+  spec:
+    automountServiceAccountToken: false
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      runAsGroup: 65534
+      seccompProfile: {type: RuntimeDefault}
+    volumes:
+    - name: work
+      emptyDir: {}
+    - name: podinfo
+      downwardAPI:
+        items:
+        - {path: labels, fieldRef: {fieldPath: metadata.labels}}
+    initContainers:
+    - name: init
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4
+      args: ["dns-suffix"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: ["ALL"]}
+      volumeMounts:
+      - {name: work, mountPath: /work}
+    containers:
+    - name: main
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4
+      args: ["serve-hostname", "--port=9376"]
+      ports:
+      - {name: http, containerPort: 9376}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: ["ALL"]}
+      volumeMounts:
+      - {name: work, mountPath: /work}
+      - {name: podinfo, mountPath: /etc/podinfo, readOnly: true}
+    - name: sidecar
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4
+      args: ["pause"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: ["ALL"]}
+      volumeMounts:
+      - {name: work, mountPath: /work, readOnly: true}

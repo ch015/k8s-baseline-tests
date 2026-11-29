@@ -1,0 +1,18 @@
+# kube-score v1.20.0, default check set (optional checks such as
+# container-seccomp-profile are not enabled in v0.1).
+id: kube-score
+kind: binary
+role: static
+version: v1.20.0
+binary: kube-score
+version_args: ["version"]
+args: ["score", "-o", "json"]
+# Flag = check not skipped and grade < 10 (10 = OK).
+mapping:
+  container-security-context-privileged: [privileged]
+  # Flags user/group IDs below 10000 and unset IDs; PSS forbids only UID 0.
+  container-security-context-user-group-id: [runAsUser]
+declared_criteria_mismatch:
+  - {rule: container-security-context-user-group-id, control: runAsUser,
+     why: "kube-score requires UID/GID >= 10000; PSS Restricted forbids only runAsUser=0"}
+docs: https://github.com/zegl/kube-score/blob/v1.20.0/README_CHECKS.md

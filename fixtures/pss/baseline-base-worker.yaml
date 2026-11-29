@@ -1,0 +1,34 @@
+# Base fixture (MIT). Init container + main + sidecar sharing an emptyDir.
+# Complies with PSS Baseline; violates the Restricted-only controls below.
+name: baseline-base-worker
+profile: baseline
+shape: worker
+description: Worker with an init container, a main container and a sidecar, emptyDir volume.
+violates: [allowPrivilegeEscalation, runAsNonRoot, seccompProfile_restricted, capabilities_restricted]
+pod_template:
+  metadata:
+    labels: {app.kubernetes.io/name: kbt-worker}
+  spec:
+    automountServiceAccountToken: false
+    volumes:
+    - name: work
+      emptyDir: {}
+    initContainers:
+    - name: init
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4
+      args: ["dns-suffix"]
+      volumeMounts:
+      - {name: work, mountPath: /work}
+    containers:
+    - name: main
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4
+      args: ["serve-hostname", "--port=9376"]
+      ports:
+      - {name: http, containerPort: 9376}
+      volumeMounts:
+      - {name: work, mountPath: /work}
+    - name: sidecar
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4
+      args: ["pause"]
+      volumeMounts:
+      - {name: work, mountPath: /work, readOnly: true}

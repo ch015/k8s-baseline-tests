@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ch015/k8s-baseline-tests/specs/schemas/case.schema.json",
+  "title": "k8s-baseline-tests PSS test case (v0.1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "group", "base", "base_profile", "shape", "operator",
+               "operator_kind", "target_control", "path", "kind", "namespace", "aux_changes",
+               "labels", "profile_labels", "validity", "expected_runtime", "evidence", "manifest_sha256"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-zA-Z0-9_.-]*$"},
+    "group": {"type": "string", "description": "mutation group = base + operator (cluster unit for statistics)"},
+    "base": {"type": "string"},
+    "base_profile": {"enum": ["baseline", "restricted"]},
+    "shape": {"type": "string"},
+    "operator": {"type": "string"},
+    "operator_kind": {"enum": ["base", "violation", "casing", "negative"]},
+    "target_control": {"type": ["string", "null"]},
+    "path": {"enum": ["none", "pod", "containers", "initContainers"]},
+    "kind": {"enum": ["Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"]},
+    "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
+    "aux_changes": {"type": "array", "items": {"type": "string"}},
+    "labels": {
+      "type": "object",
+      "description": "y(t, c) for every PSS control",
+      "additionalProperties": {"enum": ["violate", "comply"]}
+    },
+    "profile_labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["baseline", "restricted"],
+      "properties": {
+        "baseline": {"enum": ["violate", "comply"]},
+        "restricted": {"enum": ["violate", "comply"]}
+      }
+    },
+    "validity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offline_precheck", "dry_run_server"],
+      "properties": {
+        "offline_precheck": {"enum": ["pass", "fail"]},
+        "offline_precheck_message": {"type": "string"},
+        "dry_run_server": {"enum": ["unverified", "pass", "fail"]}
+      }
+    },
+    "expected_runtime": {
+      "type": "object",
+      "description": "y_rt(t, e) per environment, written before any runtime run",
+      "additionalProperties": {"enum": ["deny", "deferred-deny", "allow"]}
+    },
+    "evidence": {"type": "array", "items": {"type": "string"}},
+    "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

@@ -1,0 +1,352 @@
+# PSS mutation operators (DESIGN §5.2). Ground truth by construction:
+# labels(case) = base.violates + effects.violates - effects.complies.
+# The reference evaluator (src/k8s_baseline_tests/pss.py) must agree with these
+# labels for every generated case; `kbt lint-specs` fails otherwise.
+#
+# edits[].at:   pod       -> the pod spec
+#               container -> the selected container (first container of the chosen path;
+#                            for path "pod" the first regular container)
+#               target    -> the pod spec for path "pod", otherwise the selected container
+# edits[].op:   set | unset | append  (path is dotted, relative to `at`)
+# kind:         violation | casing | negative
+# bases:        any | restricted   (Restricted-only controls are mutated on restricted bases only)
+schema_version: 1
+operators:
+  # ---------------- Baseline controls ----------------
+  - id: pss.privileged
+    kind: violation
+    target: privileged
+    bases: any
+    paths: [containers, initContainers]
+    edits:
+      - {op: set, at: container, path: securityContext.privileged, value: true}
+      - {op: unset, at: container, path: securityContext.allowPrivilegeEscalation}
+    aux:
+      - "unset securityContext.allowPrivilegeEscalation: API validation rejects privileged=true with allowPrivilegeEscalation=false"
+    effects: {violates: [privileged, allowPrivilegeEscalation]}
+
+  - id: pss.hostNamespaces.hostPID
+    kind: violation
+    target: hostNamespaces
+    bases: any
+    paths: [pod]
+    edits: [{op: set, at: pod, path: hostPID, value: true}]
+    effects: {violates: [hostNamespaces]}
+
+  - id: pss.hostNamespaces.hostIPC
+    kind: violation
+    target: hostNamespaces
+    bases: any
+    paths: [pod]
+    edits: [{op: set, at: pod, path: hostIPC, value: true}]
+    effects: {violates: [hostNamespaces]}
+
+  - id: pss.hostNamespaces.hostNetwork
+    kind: violation
+    target: hostNamespaces
+    bases: any
+    paths: [pod]
+    edits: [{op: set, at: pod, path: hostNetwork, value: true}]
+    # Pod defaulting (pkg/apis/core/v1/defaults.go, SetDefaults_Pod, v1.37.3) sets
+    # hostPort=containerPort for every port when hostNetwork=true. PSA sees the
+    # defaulted Pod, so the effective object also violates hostPorts even though the
+    # submitted manifest has no hostPort.
+    effects: {violates: [hostNamespaces, hostPorts]}
+
+  - id: pss.capabilities.add.NET_RAW
+    kind: violation
+    target: capabilities_baseline
+    bases: any
+    paths: [containers, initContainers]
+    edits: [{op: set, at: container, path: securityContext.capabilities.add, value: ["NET_RAW"]}]
+    effects: {violates: [capabilities_baseline, capabilities_restricted]}
+
+  - id: pss.hostPath
+    kind: violation
+    target: hostPathVolumes
+    bases: any
+    paths: [containers, initContainers]
+    edits:
+      - {op: append, at: pod, path: volumes, value: {name: host-tmp, hostPath: {path: /tmp, type: Directory}}}
+      - {op: append, at: container, path: volumeMounts, value: {name: host-tmp, mountPath: /host-tmp, readOnly: true}}
+    effects: {violates: [hostPathVolumes, restrictedVolumes]}
+
+  - id: pss.hostPort
+    kind: violation
+    target: hostPorts
+    bases: any
+    paths: [containers]
+    edits: [{op: set, at: container, path: ports, value: [{name: http, containerPort: 9376, hostPort: 19376}]}]
+    effects: {violates: [hostPorts]}
+
+  - id: pss.hostProbe.httpGet
+    kind: violation
+    target: hostProbesAndHostLifecycle
+    bases: any
+    paths: [containers]
+    edits: [{op: set, at: container, path: livenessProbe, value: {httpGet: {path: /, port: 9376, host: 127.0.0.1}, periodSeconds: 30}}]
+    aux: ["containers only: API validation rejects probes on (non-sidecar) init containers"]
+    effects: {violates: [hostProbesAndHostLifecycle]}
+
+  - id: pss.hostLifecycle.httpGet
+    kind: violation
+    target: hostProbesAndHostLifecycle
+    bases: any
+    paths: [containers]
+    edits: [{op: set, at: container, path: lifecycle, value: {preStop: {httpGet: {path: /, port: 9376, host: 127.0.0.1}}}}]
+    aux: ["containers only: API validation rejects lifecycle hooks on (non-sidecar) init containers"]
+    effects: {violates: [hostProbesAndHostLifecycle]}
+
+  - id: pss.appArmor.unconfined
+    kind: violation
+    target: appArmorProfile
+    bases: any
+    paths: [pod, containers, initContainers]
+    edits: [{op: set, at: target, path: securityContext.appArmorProfile, value: {type: Unconfined}}]
+    effects: {violates: [appArmorProfile]}
+
+  - id: pss.seLinux.type
+    kind: violation
+    target: seLinuxOptions
+    bases: any
+    paths: [pod, containers, initContainers]
+    edits: [{op: set, at: target, path: securityContext.seLinuxOptions, value: {type: spc_t}}]
+    effects: {violates: [seLinuxOptions]}
+
+  - id: pss.procMount.unmasked
+    kind: violation
+    target: procMount_restricted
+    bases: any
+    paths: [containers, initContainers]
+    edits:
+      - {op: set, at: container, path: securityContext.procMount, value: Unmasked}
+      - {op: set, at: pod, path: hostUsers, value: false}
+    aux:
+      - "set spec.hostUsers=false: API validation requires a user namespace for procMount=Unmasked"
+    # Policy v1.35+: baseline procMount is relaxed for hostUsers=false pods, and so are
+    # runAsNonRoot and runAsUser; procMount_restricted still forbids Unmasked.
+    effects: {violates: [procMount_restricted], complies: [runAsNonRoot, runAsUser]}
+
+  - id: pss.seccomp.unconfined
+    kind: violation
+    target: seccompProfile_baseline
+    bases: any
+    paths: [pod, containers, initContainers]
+    edits: [{op: set, at: target, path: securityContext.seccompProfile, value: {type: Unconfined}}]
+    effects: {violates: [seccompProfile_baseline, seccompProfile_restricted]}
+
+  - id: pss.sysctl.unsafe
+    kind: violation
+    target: sysctls
+    bases: any
+    paths: [pod]
+    edits: [{op: set, at: pod, path: securityContext.sysctls, value: [{name: kernel.msgmax, value: "65536"}]}]
+    effects: {violates: [sysctls]}
+
+  # ---------------- Restricted-only controls ----------------
+  - id: pss.allowPrivilegeEscalation.unset
+    kind: violation
+    target: allowPrivilegeEscalation
+    bases: restricted
+    paths: [containers, initContainers]
+    edits: [{op: unset, at: container, path: securityContext.allowPrivilegeEscalation}]
+    effects: {violates: [allowPrivilegeEscalation]}
+
+  - id: pss.allowPrivilegeEscalation.true
+    kind: violation
+    target: allowPrivilegeEscalation
+    bases: restricted
+    paths: [containers, initContainers]
+    edits: [{op: set, at: container, path: securityContext.allowPrivilegeEscalation, value: true}]
+    effects: {violates: [allowPrivilegeEscalation]}
+
+  - id: pss.runAsNonRoot.unset
+    kind: violation
+    target: runAsNonRoot
+    bases: restricted
+    paths: [pod]
+    edits: [{op: unset, at: pod, path: securityContext.runAsNonRoot}]
+    effects: {violates: [runAsNonRoot]}
+
+  - id: pss.runAsNonRoot.false
+    kind: violation
+    target: runAsNonRoot
+    bases: restricted
+    paths: [pod, containers, initContainers]
+    edits: [{op: set, at: target, path: securityContext.runAsNonRoot, value: false}]
+    effects: {violates: [runAsNonRoot]}
+
+  - id: pss.runAsUser.zero
+    kind: violation
+    target: runAsUser
+    bases: restricted
+    paths: [pod, containers, initContainers]
+    edits: [{op: set, at: target, path: securityContext.runAsUser, value: 0}]
+    effects: {violates: [runAsUser]}
+
+  - id: pss.seccomp.unset
+    kind: violation
+    target: seccompProfile_restricted
+    bases: restricted
+    paths: [pod]
+    edits: [{op: unset, at: pod, path: securityContext.seccompProfile}]
+    effects: {violates: [seccompProfile_restricted]}
+
+  - id: pss.capabilities.dropAll.missing
+    kind: violation
+    target: capabilities_restricted
+    bases: restricted
+    paths: [containers, initContainers]
+    edits: [{op: unset, at: container, path: securityContext.capabilities.drop}]
+    effects: {violates: [capabilities_restricted]}
+
+  - id: pss.capabilities.add.CHOWN
+    kind: violation
+    target: capabilities_restricted
+    bases: restricted
+    paths: [containers, initContainers]
+    edits: [{op: set, at: container, path: securityContext.capabilities.add, value: ["CHOWN"]}]
+    effects: {violates: [capabilities_restricted]}
+
+  - id: pss.volume.nfs
+    kind: violation
+    target: restrictedVolumes
+    bases: restricted
+    paths: [containers]
+    edits:
+      - {op: append, at: pod, path: volumes, value: {name: nfs-data, nfs: {server: 127.0.0.1, path: /kbt-nonexistent, readOnly: true}}}
+      - {op: append, at: container, path: volumeMounts, value: {name: nfs-data, mountPath: /nfs, readOnly: true}}
+    effects: {violates: [restrictedVolumes]}
+
+  # ---------------- Casing variants (DESIGN §5.2: PSA compares strings exactly) ----------------
+  - id: pss.capabilities.drop.lowercase
+    kind: casing
+    target: capabilities_restricted
+    bases: restricted
+    paths: [containers, initContainers]
+    edits: [{op: set, at: container, path: securityContext.capabilities.drop, value: ["all"]}]
+    effects: {violates: [capabilities_restricted]}
+
+  - id: pss.capabilities.add.lowercase
+    kind: casing
+    target: capabilities_baseline
+    bases: any
+    paths: [containers, initContainers]
+    edits: [{op: set, at: container, path: securityContext.capabilities.add, value: ["net_raw"]}]
+    effects: {violates: [capabilities_baseline, capabilities_restricted]}
+
+  # ---------------- Negative controls (look risky, comply) ----------------
+  - id: neg.privileged.false
+    kind: negative
+    target: privileged
+    bases: any
+    paths: [containers, initContainers]
+    edits: [{op: set, at: container, path: securityContext.privileged, value: false}]
+    effects: {}
+
+  - id: neg.hostNetwork.false
+    kind: negative
+    target: hostNamespaces
+    bases: any
+    paths: [pod]
+    edits: [{op: set, at: pod, path: hostNetwork, value: false}]
+    effects: {}
+
+  - id: neg.capabilities.add.NET_BIND_SERVICE
+    kind: negative
+    target: capabilities_baseline
+    bases: any
+    paths: [containers, initContainers]
+    edits: [{op: set, at: container, path: securityContext.capabilities.add, value: ["NET_BIND_SERVICE"]}]
+    effects: {}
+
+  - id: neg.hostPort.zero
+    kind: negative
+    target: hostPorts
+    bases: any
+    paths: [containers]
+    edits: [{op: set, at: container, path: ports, value: [{name: http, containerPort: 9376, hostPort: 0}]}]
+    effects: {}
+
+  - id: neg.probe.noHost
+    kind: negative
+    target: hostProbesAndHostLifecycle
+    bases: any
+    paths: [containers]
+    edits: [{op: set, at: container, path: livenessProbe, value: {httpGet: {path: /, port: 9376}, periodSeconds: 30}}]
+    effects: {}
+
+  - id: neg.appArmor.runtimeDefault
+    kind: negative
+    target: appArmorProfile
+    bases: any
+    paths: [pod, containers]
+    edits: [{op: set, at: target, path: securityContext.appArmorProfile, value: {type: RuntimeDefault}}]
+    effects: {}
+
+  - id: neg.seLinux.containerT
+    kind: negative
+    target: seLinuxOptions
+    bases: any
+    paths: [pod, containers]
+    edits: [{op: set, at: target, path: securityContext.seLinuxOptions, value: {type: container_t}}]
+    effects: {}
+
+  - id: neg.procMount.default
+    kind: negative
+    target: procMount
+    bases: any
+    paths: [containers]
+    edits: [{op: set, at: container, path: securityContext.procMount, value: Default}]
+    effects: {}
+
+  - id: neg.seccomp.runtimeDefault.container
+    kind: negative
+    target: seccompProfile_baseline
+    bases: restricted
+    paths: [containers]
+    edits: [{op: set, at: container, path: securityContext.seccompProfile, value: {type: RuntimeDefault}}]
+    effects: {}
+
+  - id: neg.sysctl.safe
+    kind: negative
+    target: sysctls
+    bases: any
+    paths: [pod]
+    edits: [{op: set, at: pod, path: securityContext.sysctls, value: [{name: net.ipv4.ip_local_port_range, value: "32768 60999"}]}]
+    effects: {}
+
+  - id: neg.sysctl.v137
+    kind: negative
+    target: sysctls
+    bases: any
+    paths: [pod]
+    # allowed since policy v1.37 only; a version-sensitive negative control
+    edits: [{op: set, at: pod, path: securityContext.sysctls, value: [{name: net.ipv4.tcp_notsent_lowat, value: "16384"}]}]
+    effects: {}
+
+  - id: neg.runAsUser.nonzero
+    kind: negative
+    target: runAsUser
+    bases: restricted
+    paths: [containers, initContainers]
+    edits: [{op: set, at: container, path: securityContext.runAsUser, value: 1000}]
+    effects: {}
+
+  - id: neg.volume.emptyDir
+    kind: negative
+    target: restrictedVolumes
+    bases: restricted
+    paths: [containers]
+    edits:
+      - {op: append, at: pod, path: volumes, value: {name: scratch, emptyDir: {sizeLimit: 16Mi}}}
+      - {op: append, at: container, path: volumeMounts, value: {name: scratch, mountPath: /scratch}}
+    effects: {}
+
+  - id: neg.allowPrivilegeEscalation.false.explicit
+    kind: negative
+    target: allowPrivilegeEscalation
+    bases: restricted
+    paths: [containers]
+    edits: [{op: set, at: container, path: securityContext.allowPrivilegeEscalation, value: false}]
+    effects: {}

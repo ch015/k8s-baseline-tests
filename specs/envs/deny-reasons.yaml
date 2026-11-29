@@ -1,0 +1,14 @@
+# Deny-reason classification (DESIGN §7.4). First matching rule wins.
+# Messages that match nothing are classified "other" for human review.
+schema_version: 1
+rules:
+  - reason: psa
+    pattern: 'violates PodSecurity "(baseline|restricted):[^"]+"'
+  - reason: kyverno
+    pattern: 'admission webhook "[^"]*kyverno[^"]*"'
+  - reason: gatekeeper
+    pattern: 'admission webhook "[^"]*gatekeeper[^"]*"'
+  - reason: invalid
+    pattern: '(is invalid:|Invalid value:|Unsupported value:|Required value)'
+  - reason: other-admission
+    pattern: 'admission webhook "[^"]+"'

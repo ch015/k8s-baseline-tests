@@ -1,0 +1,115 @@
+# Pod Security Standards controls (v0.1 scope: Linux nodes, policy version "latest" = v1.37).
+# Control IDs reuse the check IDs of k8s.io/pod-security-admission v1.37.3
+# (staging/src/k8s.io/pod-security-admission/policy/check_*.go) so that results
+# can be compared with PSA deny messages. The PSS page is the normative source.
+schema_version: 1
+policy_version: "v1.37"
+sources:
+  pss_doc: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  psa_source: https://github.com/kubernetes/kubernetes/tree/v1.37.3/staging/src/k8s.io/pod-security-admission/policy
+profiles:
+  baseline: [windowsHostProcess, hostNamespaces, privileged, capabilities_baseline,
+             hostPathVolumes, hostPorts, hostProbesAndHostLifecycle, appArmorProfile,
+             seLinuxOptions, procMount, seccompProfile_baseline, sysctls]
+  # restricted = all baseline controls + the controls below
+  restricted_only: [restrictedVolumes, allowPrivilegeEscalation, runAsNonRoot, runAsUser,
+                    seccompProfile_restricted, capabilities_restricted, procMount_restricted]
+controls:
+  windowsHostProcess:
+    title: HostProcess
+    level: baseline
+    fields: ["spec.securityContext.windowsOptions.hostProcess", "spec.{containers,initContainers}[*].securityContext.windowsOptions.hostProcess"]
+    allowed: "undefined, false"
+    v01_operators: false   # Windows-only; static-only per DESIGN §3.2, no operator in v0.1
+  hostNamespaces:
+    title: Host Namespaces
+    level: baseline
+    fields: ["spec.hostNetwork", "spec.hostPID", "spec.hostIPC"]
+    allowed: "undefined, false"
+  privileged:
+    title: Privileged Containers
+    level: baseline
+    fields: ["spec.{containers,initContainers}[*].securityContext.privileged"]
+    allowed: "undefined, false"
+  capabilities_baseline:
+    title: Capabilities (baseline)
+    level: baseline
+    fields: ["spec.{containers,initContainers}[*].securityContext.capabilities.add"]
+    allowed: "undefined, AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, MKNOD, NET_BIND_SERVICE, SETFCAP, SETGID, SETPCAP, SETUID, SYS_CHROOT (exact, case-sensitive)"
+  hostPathVolumes:
+    title: HostPath Volumes
+    level: baseline
+    fields: ["spec.volumes[*].hostPath"]
+    allowed: "undefined"
+  hostPorts:
+    title: Host Ports
+    level: baseline
+    fields: ["spec.{containers,initContainers}[*].ports[*].hostPort"]
+    allowed: "undefined, 0"
+  hostProbesAndHostLifecycle:
+    title: Host Probes / Lifecycle Hooks
+    level: baseline
+    min_version: "v1.34"
+    fields: ["spec.containers[*].{liveness,readiness,startup}Probe.{httpGet,tcpSocket}.host", "spec.containers[*].lifecycle.{postStart,preStop}.{httpGet,tcpSocket}.host"]
+    allowed: "undefined, \"\""
+  appArmorProfile:
+    title: AppArmor
+    level: baseline
+    fields: ["spec.securityContext.appArmorProfile.type", "spec.{containers,initContainers}[*].securityContext.appArmorProfile.type", "metadata.annotations[container.apparmor.security.beta.kubernetes.io/*]"]
+    allowed: "undefined, RuntimeDefault, Localhost; annotation: runtime/default, localhost/*"
+  seLinuxOptions:
+    title: SELinux
+    level: baseline
+    fields: ["spec.securityContext.seLinuxOptions.{type,user,role}", "spec.{containers,initContainers}[*].securityContext.seLinuxOptions.{type,user,role}"]
+    allowed: "type: undefined, \"\", container_t, container_init_t, container_kvm_t, container_engine_t (v1.31+); user/role: undefined, \"\""
+  procMount:
+    title: /proc Mount Type (baseline)
+    level: baseline
+    fields: ["spec.{containers,initContainers}[*].securityContext.procMount"]
+    allowed: "undefined, Default; since policy v1.35 any value when spec.hostUsers is false"
+  seccompProfile_baseline:
+    title: Seccomp (baseline)
+    level: baseline
+    fields: ["spec.securityContext.seccompProfile.type", "spec.{containers,initContainers}[*].securityContext.seccompProfile.type"]
+    allowed: "undefined, RuntimeDefault, Localhost"
+  sysctls:
+    title: Sysctls
+    level: baseline
+    fields: ["spec.securityContext.sysctls[*].name"]
+    allowed: "undefined, kernel.shm_rmid_forced, net.ipv4.ip_local_port_range, net.ipv4.ip_unprivileged_port_start, net.ipv4.tcp_syncookies, net.ipv4.ping_group_range, net.ipv4.ip_local_reserved_ports (v1.27+), net.ipv4.tcp_keepalive_time, net.ipv4.tcp_fin_timeout, net.ipv4.tcp_keepalive_intvl, net.ipv4.tcp_keepalive_probes (v1.29+), net.ipv4.tcp_rmem, net.ipv4.tcp_wmem (v1.32+), net.ipv4.tcp_slow_start_after_idle, net.ipv4.tcp_notsent_lowat (v1.37+)"
+  restrictedVolumes:
+    title: Volume Types
+    level: restricted
+    fields: ["spec.volumes[*]"]
+    allowed: "configMap, csi, downwardAPI, emptyDir, ephemeral, image, persistentVolumeClaim, projected, secret"
+  allowPrivilegeEscalation:
+    title: Privilege Escalation
+    level: restricted
+    fields: ["spec.{containers,initContainers}[*].securityContext.allowPrivilegeEscalation"]
+    allowed: "false (must be set)"
+  runAsNonRoot:
+    title: Running as Non-root
+    level: restricted
+    fields: ["spec.securityContext.runAsNonRoot", "spec.{containers,initContainers}[*].securityContext.runAsNonRoot"]
+    allowed: "true at pod level, or true in every container; no explicit false. Since policy v1.35 not checked when spec.hostUsers is false"
+  runAsUser:
+    title: Running as Non-root user
+    level: restricted
+    fields: ["spec.securityContext.runAsUser", "spec.{containers,initContainers}[*].securityContext.runAsUser"]
+    allowed: "undefined or non-zero. Since policy v1.35 not checked when spec.hostUsers is false"
+  seccompProfile_restricted:
+    title: Seccomp (restricted)
+    level: restricted
+    fields: ["spec.securityContext.seccompProfile.type", "spec.{containers,initContainers}[*].securityContext.seccompProfile.type"]
+    allowed: "RuntimeDefault or Localhost at pod level, or in every container"
+  capabilities_restricted:
+    title: Capabilities (restricted)
+    level: restricted
+    fields: ["spec.{containers,initContainers}[*].securityContext.capabilities.{drop,add}"]
+    allowed: "drop must contain \"ALL\" (exact); add only NET_BIND_SERVICE"
+  procMount_restricted:
+    title: /proc Mount Type (restricted)
+    level: restricted
+    min_version: "v1.35"
+    fields: ["spec.{containers,initContainers}[*].securityContext.procMount"]
+    allowed: "undefined, Default (no user-namespace relaxation)"

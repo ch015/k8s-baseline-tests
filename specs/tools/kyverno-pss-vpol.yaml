@@ -1,0 +1,32 @@
+# Kyverno CLI v1.20.0 with kyverno/policies pod-security-vpol (ValidatingPolicy, CEL),
+# pinned commit in specs/downloads.yaml. Offline: --cluster and --registry stay false.
+id: kyverno-pss-vpol
+kind: binary
+role: static
+version: "v1.20.0 + kyverno/policies@39ad3ceb"
+binary: kyverno
+version_args: ["version"]
+args: ["apply", "{policies}/pod-security-vpol/baseline", "{policies}/pod-security-vpol/restricted",
+       "--policy-report", "--output-format", "json", "--remove-color"]
+# Rule ID = policy name.
+mapping:
+  disallow-capabilities: [capabilities_baseline]
+  disallow-host-namespaces: [hostNamespaces]
+  disallow-host-path: [hostPathVolumes]
+  disallow-host-ports: [hostPorts]
+  disallow-host-probes: [hostProbesAndHostLifecycle]
+  disallow-host-process: [windowsHostProcess]
+  disallow-privileged-containers: [privileged]
+  disallow-proc-mount: [procMount]
+  disallow-selinux: [seLinuxOptions]
+  restrict-apparmor-profiles: [appArmorProfile]
+  restrict-seccomp: [seccompProfile_baseline]
+  restrict-sysctls: [sysctls]
+  disallow-capabilities-strict: [capabilities_restricted]
+  disallow-privilege-escalation: [allowPrivilegeEscalation]
+  disallow-proc-mount-strict: [procMount_restricted]
+  require-run-as-non-root-user: [runAsUser]
+  require-run-as-nonroot: [runAsNonRoot]
+  restrict-seccomp-strict: [seccompProfile_restricted]
+  restrict-volume-types: [restrictedVolumes]
+docs: https://github.com/kyverno/policies/tree/39ad3cebdfcd9da4cd8129f36ae9b0f4016d5d27/pod-security-vpol

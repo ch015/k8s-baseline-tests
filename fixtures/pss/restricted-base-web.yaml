@@ -1,0 +1,25 @@
+# Base fixture (MIT). Complies with PSS Restricted (and therefore Baseline).
+name: restricted-base-web
+profile: restricted
+shape: web
+description: Single-container web service hardened to PSS Restricted.
+violates: []
+pod_template:
+  metadata:
+    labels: {app.kubernetes.io/name: kbt-web}
+  spec:
+    automountServiceAccountToken: false
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      runAsGroup: 65534
+      seccompProfile: {type: RuntimeDefault}
+    containers:
+    - name: app
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1@sha256:6e2eef87d0dc77e070a7549bc5fdfa290c0fefe3359eb33c2ad1eda692fe66a4
+      args: ["serve-hostname", "--port=9376"]
+      ports:
+      - {name: http, containerPort: 9376}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: ["ALL"]}

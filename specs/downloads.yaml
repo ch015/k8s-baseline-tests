@@ -1,0 +1,64 @@
+# Network-only inputs (DESIGN §9.1, §9.4). `kbt fetch` downloads them into .cache/kbt/
+# and verifies SHA-256 before use. Nothing here is needed by the default test suite.
+# Checksums: release-asset digests published by each project (looked up 2026-11-29);
+# kyverno/policies and schema files were hashed after download on that date.
+schema_version: 1
+tools:
+  kubeconform:
+    version: v0.8.0
+    member: kubeconform
+    assets:
+      darwin-arm64: {url: "https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-darwin-arm64.tar.gz", sha256: f84f4dfbebf4a6b0b230385fa065a39ea35e02608c2b50d025dcf64775a69d67}
+      darwin-amd64: {url: "https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-darwin-amd64.tar.gz", sha256: 71dbc87ac9f24099a62b93570e65aa06312ba6ac8aea63b7f86e9d999edf5a92}
+      linux-amd64: {url: "https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz", sha256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883}
+      linux-arm64: {url: "https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-arm64.tar.gz", sha256: 1f53fc8e81258197a35e8603054162a5af1de8c5af13746c71ab680d9534ed87}
+  kube-score:
+    version: v1.20.0
+    member: kube-score
+    assets:
+      darwin-arm64: {url: "https://github.com/zegl/kube-score/releases/download/v1.20.0/kube-score_1.20.0_darwin_arm64.tar.gz", sha256: a4c8b63d03218653602ffd42f172865abcb1aa569e4ed730f3f2401bc0cc4a5a}
+      darwin-amd64: {url: "https://github.com/zegl/kube-score/releases/download/v1.20.0/kube-score_1.20.0_darwin_amd64.tar.gz", sha256: 0584a2b6654f7a46653b1b18e4077e4917210c84eaf2938ca00f6e6767ef29e1}
+      linux-amd64: {url: "https://github.com/zegl/kube-score/releases/download/v1.20.0/kube-score_1.20.0_linux_amd64.tar.gz", sha256: ff777b4b3f45905b2d22c69e93c57a7a170e61529a79d54e59cb95cca4bc2a55}
+      linux-arm64: {url: "https://github.com/zegl/kube-score/releases/download/v1.20.0/kube-score_1.20.0_linux_arm64.tar.gz", sha256: 0fafe8a00cbc98935f0c0953ba91e83e199f65e56d6816e7b2d2af5da1862051}
+  kyverno:
+    version: v1.20.0
+    member: kyverno
+    assets:
+      darwin-arm64: {url: "https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_darwin_arm64.tar.gz", sha256: 9f7e537bdf39ff4f1819d978aec791a4dafa1cfd382f75f53baf422702452149}
+      darwin-amd64: {url: "https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_darwin_x86_64.tar.gz", sha256: 2e31ed3df7fda3252a74c897eb6b7b581e634e0759796b43ce0d2472d7376275}
+      linux-amd64: {url: "https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz", sha256: 06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2}
+      linux-arm64: {url: "https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_arm64.tar.gz", sha256: 7d002205369f8ebb8a5570efb6a1bfc4fa02e67ca74d6d8cf2f27783e0e54759}
+  # Runtime stage only (opt-in). Raw binaries, not archives.
+  kind:
+    version: v0.33.0
+    member: null
+    assets:
+      darwin-arm64: {url: "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-darwin-arm64", sha256: 0c8c7dbe5e23594a198b786c4bc13dacc101fa6196b0cb0b23a1ca44e61f4b4f}
+      darwin-amd64: {url: "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-darwin-amd64", sha256: 5a99f26f57246dc9319dd294803313197a0f34d33c525b3ea8b655db5916ece0}
+      linux-amd64: {url: "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64", sha256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d}
+      linux-arm64: {url: "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-arm64", sha256: 20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2}
+  kubectl:
+    version: v1.37.3
+    member: null
+    assets:
+      darwin-arm64: {url: "https://dl.k8s.io/release/v1.37.3/bin/darwin/arm64/kubectl", sha256: 7ac1234e7731e902e5ab2153e2ed29bbe7abddd7b0be5ffd94afb7df47da8f27}
+      darwin-amd64: {url: "https://dl.k8s.io/release/v1.37.3/bin/darwin/amd64/kubectl", sha256: 82db1bc2b466e9f46ed36d609d8c10523a425664e6e648a666df252b9502fe9e}
+      linux-amd64: {url: "https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl", sha256: 9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c}
+      linux-arm64: {url: "https://dl.k8s.io/release/v1.37.3/bin/linux/arm64/kubectl", sha256: da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f}
+data:
+  kyverno-policies:
+    version: 39ad3cebdfcd9da4cd8129f36ae9b0f4016d5d27
+    url: "https://codeload.github.com/kyverno/policies/tar.gz/39ad3cebdfcd9da4cd8129f36ae9b0f4016d5d27"
+    sha256: e2681978f7b1a58ce0e621bbad2088fb5af7598c0146f563cb9f64f0fd381409
+    extract: {strip_prefix: "policies-39ad3cebdfcd9da4cd8129f36ae9b0f4016d5d27/", keep: ["pod-security-vpol/", "LICENSE"]}
+    dest: policies
+  kubernetes-json-schema:
+    version: e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1
+    dest: schemas/v1.37.0-standalone-strict
+    files:
+      pod-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/pod-v1.json", sha256: e7629f45cce4493f02b9b5d97638a5b832fb5f28cdc978a5d786ab5b2981f617}
+      deployment-apps-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/deployment-apps-v1.json", sha256: 0b64451c0b8c36ea06dfebf952718810ae24a07779fb0ed2a6b03f1cc8735a54}
+      statefulset-apps-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/statefulset-apps-v1.json", sha256: 05cb2c0c4cb956b1e76ca1b3ecbfc90275b47f210fe5654e084d3c5d4f17eb10}
+      daemonset-apps-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/daemonset-apps-v1.json", sha256: 410871aa51ca678b861fddf530925f1fc6c9f38766975cbae3bb113c339fcecc}
+      job-batch-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/job-batch-v1.json", sha256: 1dbe7c98d227ab2614d85d4e70c2d04872239bb91c4ed30abc2cfadccef40e4b}
+      cronjob-batch-v1.json: {url: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.0-standalone-strict/cronjob-batch-v1.json", sha256: 84c4990d07d34fb8f7b62f1fda442e8ba25da93dc77bb737c4a901e4d6ae8780}

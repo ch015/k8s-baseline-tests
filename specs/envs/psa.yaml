@@ -1,0 +1,32 @@
+# Runtime environments e for v0.1 (DESIGN §7.1 "PSA 구성"). One kind cluster is reused;
+# each case gets its own namespace labelled as below.
+schema_version: 1
+cluster:
+  kind_version: v0.33.0
+  node_image: "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+  kind_config: kind/cluster.yaml
+envs:
+  none:
+    enforce_profile: null
+    namespace_labels: {}
+  baseline-enforce:
+    enforce_profile: baseline
+    namespace_labels:
+      pod-security.kubernetes.io/enforce: baseline
+      pod-security.kubernetes.io/enforce-version: latest
+  restricted-enforce:
+    enforce_profile: restricted
+    namespace_labels:
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/enforce-version: latest
+  restricted-warn-audit:
+    enforce_profile: null
+    namespace_labels:
+      pod-security.kubernetes.io/warn: restricted
+      pod-security.kubernetes.io/warn-version: latest
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/audit-version: latest
+# Per-kind wait limits in seconds (DESIGN §7.4; to be tuned in the v0.1 pilot).
+timeouts:
+  Pod: 60
+  default: 120

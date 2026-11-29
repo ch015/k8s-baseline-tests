@@ -1,0 +1,8 @@
+# Reference evaluator (sanity baseline only, DESIGN §7.2-2). In-process, no binary.
+# It re-implements PSA v1.37 checks, so its F1 against the labels should be ~1.
+# It is excluded from primary comparisons until an independent author writes one.
+id: ref-pss
+kind: builtin
+role: sanity
+version: "v0.1 (policy v1.37)"
+mapping: identity   # rule IDs are control IDs
