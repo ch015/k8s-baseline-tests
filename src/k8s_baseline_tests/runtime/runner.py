@@ -114,6 +114,17 @@ def pinned_manifest(text: str, images: dict[str, str]) -> str:
     return re.sub(r"^(\s*(?:-\s+)?image:\s*)(\S+)\s*$", sub, text, flags=re.M)
 
 
+POOL_RE = re.compile(r'^(\s*)# - name: CALICO_IPV4POOL_CIDR\n\s*#   value: "[^"]*"$', re.M)
+
+
+def set_pool_cidr(text: str, cidr: str) -> str:
+    """Enable CALICO_IPV4POOL_CIDR=<cidr> in the upstream manifest (commented out there)."""
+    new, n = POOL_RE.subn(lambda m: f'{m.group(1)}- name: CALICO_IPV4POOL_CIDR\n{m.group(1)}  value: "{cidr}"', text)
+    if n != 1:
+        raise KbtError(f"expected one commented CALICO_IPV4POOL_CIDR in the Calico manifest, found {n}")
+    return new
+
+
 def cni_spec(root: Path, cni: str) -> dict[str, Any]:
     spec = load_yaml(root / "specs" / "envs" / "cni.yaml")["cnis"]
     if cni not in spec:
@@ -132,6 +143,8 @@ def install_cni(root: Path, kube: Kube, cni: str) -> str:
     if sha256_file(path) != item["sha256"]:
         raise KbtError(f"{path}: checksum mismatch, run `kbt fetch cni` again")
     text = pinned_manifest(path.read_text(encoding="utf-8"), spec["images"])
+    if spec.get("pod_subnet"):
+        text = set_pool_cidr(text, spec["pod_subnet"])
     p = kube.kubectl("apply", "--server-side", "-f", "-", stdin=text, timeout=300)
     if p.returncode != 0:
         raise KbtError(f"{cni} install failed: {p.stderr.strip()[-800:]}")
@@ -142,7 +155,11 @@ def install_cni(root: Path, kube: Kube, cni: str) -> str:
     p = kube.kubectl("wait", "--for=condition=Ready", "nodes", "--all", "--timeout=300s", timeout=330)
     if p.returncode != 0:
         raise KbtError(f"{cni}: nodes not Ready: {p.stderr.strip()[-500:]}")
-    return f"{cni} {item['version']} installed (images pinned by digest)"
+    if spec.get("pod_subnet"):
+        p = kube.kubectl("get", "ippools.crd.projectcalico.org", "-o", "jsonpath={.items[*].spec.cidr}")
+        if p.returncode != 0 or p.stdout.split() != [spec["pod_subnet"]]:
+            raise KbtError(f"{cni}: IPPool is {p.stdout.strip() or p.stderr.strip()!r}, expected {spec['pod_subnet']}")
+    return f"{cni} {item['version']} installed (images pinned by digest, pool {spec.get('pod_subnet', 'default')})"
 
 
 def cluster_up(root: Path, cluster: str = DEFAULT_CLUSTER, cni: str = "kindnet") -> str:

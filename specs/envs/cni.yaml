@@ -11,6 +11,9 @@ cnis:
     cluster: kbt-np-calico
     kind_config: kind/cluster-calico.yaml
     manifest: calico-manifest          # key in specs/downloads.yaml `cni`
+    # must equal podSubnet in kind_config; written into CALICO_IPV4POOL_CIDR
+    # (commented out upstream) and checked on the created IPPool after install
+    pod_subnet: 10.244.0.0/16
     # Tags in the upstream manifest -> multi-arch index digests (looked up 2026-11-30
     # with `docker buildx imagetools inspect`; amd64 and arm64 present).
     images:
