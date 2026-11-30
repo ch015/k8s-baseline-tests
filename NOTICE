@@ -41,6 +41,8 @@ Recorded tool outputs:
   manifests on a local kind cluster, captured by
   scripts/capture_kind_fixtures.py; uids, timestamps and managedFields removed.
   Message texts are kept because the decision rules under test parse them.
+  agnhost-connect.json holds agnhost connect output (exit code, TIMEOUT/REFUSED
+  text) with pod IPs replaced.
 
 - tests/fixtures/tool-outputs/ holds outputs of the tools above, run on
   fixtures written for this project. Only rule identifiers, results and

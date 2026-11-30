@@ -1,0 +1,20 @@
+{
+ "open": {
+  "rc": 0,
+  "stderr": "",
+  "stdout": "",
+  "target": "POD_IP:80"
+ },
+ "policy-blocked": {
+  "rc": 1,
+  "stderr": "TIMEOUT\ncommand terminated with exit code 1\n",
+  "stdout": "",
+  "target": "POD_IP:80"
+ },
+ "port-closed": {
+  "rc": 1,
+  "stderr": "REFUSED\ncommand terminated with exit code 1\n",
+  "stdout": "",
+  "target": "POD_IP:82"
+ }
+}
