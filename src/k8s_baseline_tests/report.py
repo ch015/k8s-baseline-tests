@@ -18,6 +18,29 @@ def _ci(ci: dict[str, Any] | None) -> str:
     return f"[{ci['lo']:.3f}, {ci['hi']:.3f}]"
 
 
+def partial_runtime(res: dict[str, Any]) -> str:
+    """One line describing why the runtime results are partial, or "" (IMPL-REVIEW v0.2 M-1, m-7)."""
+    parts = []
+    comp = res.get("runtime_completion") or {}
+    short = {e: v for e, v in sorted(comp.items()) if v["completed"] < v["planned"]}
+    if short:
+        parts.append("Jobs completed (time limit or stop): " +
+                     ", ".join(f"{e} {v['completed']}/{v['planned']}" for e, v in short.items()) + ".")
+    cov = {e: v for e, v in sorted((res.get("runtime_coverage") or {}).items()) if not v["complete"]}
+    if cov:
+        parts.append("Cases with a measured result: " +
+                     ", ".join(f"{e} {v['measured']}/{v['of']}" for e, v in cov.items()) + ".")
+    return " ".join(parts)
+
+
+def _coverage_note(res: dict[str, Any]) -> str | None:
+    cov = {e: v for e, v in sorted((res.get("runtime_coverage") or {}).items()) if not v["complete"]}
+    if not cov:
+        return None
+    return ("Partial: computed on " + ", ".join(f"{e} {v['measured']}/{v['of']} cases" for e, v in cov.items())
+            + " (the rest not run or measurement error); environments may cover different cases.")
+
+
 def render(res: dict[str, Any]) -> str:
     L: list[str] = []
     c = res["cases"]
@@ -28,6 +51,12 @@ def render(res: dict[str, Any]) -> str:
     L.append(f"Profile violations: baseline {c['profile_violations']['baseline']}, "
              f"restricted {c['profile_violations']['restricted']}.")
     L.append("")
+    partial = partial_runtime(res)
+    if partial:
+        L.append("> **Partial runtime run.** " + partial)
+        L.append("> Runtime and static-vs-runtime numbers below are computed on the measured subset only; "
+                 "they are not comparable with a complete run.")
+        L.append("")
     ok_tools = [(t, m) for t, m in res["static"].items() if m.get("status") == "ok"]
     warn = [f"- `{t}`: {w}" for t, m in ok_tools for w in m.get("warnings") or []]
     if warn:
@@ -113,14 +142,28 @@ def render(res: dict[str, Any]) -> str:
         L.append(f"Not measured: {res.get('runtime_status')}. Runtime and gap metrics (§6.2, §6.3) need the "
                  "opt-in kind stage; see README.")
     else:
-        L.append("| env | cases | enforcement rate | deferred failure rate | invalid rate | expectation accuracy | flakiness | deny reasons |")
-        L.append("|---|---|---|---|---|---|---|---|")
+        note = _coverage_note(res)
+        if note:
+            L.append(note)
+            L.append("")
+        L.append("| env | cases | enforcement rate | deferred failure rate | invalid rate | expectation accuracy | flakiness | "
+                 "measurement errors (jobs) | deny reasons |")
+        L.append("|---|---|---|---|---|---|---|---|---|")
         for env, m in res["runtime"].items():
+            me = m.get("measurement_errors") or {}
             L.append(f"| {env} | {m['observed_cases']} | {_f(m.get('enforcement_rate'))} | {_f(m['deferred_failure_rate'])} | "
-                     f"{_f(m['invalid_rate'])} | {_f(m['expectation_accuracy'])} | {_f(m['flakiness'])} | {m['deny_reasons']} |")
+                     f"{_f(m['invalid_rate'])} | {_f(m['expectation_accuracy'])} | {_f(m['flakiness'])} | "
+                     f"{me.get('jobs', 'N/A')}/{me.get('of_jobs', 'N/A')} | {m['deny_reasons']} |")
+        L.append("")
+        L.append("Flakiness counts only repeats that produced a result; an `error` repeat (API transport or harness "
+                 "failure, retried first) is a measurement error, reported in its own column and left out of "
+                 "expectation accuracy and the adjudication form.")
         L.append("")
         L.append("## Static vs runtime (profile-matched, DESIGN §6.3)")
         L.append("")
+        if note:
+            L.append(note)
+            L.append("")
         L.append("| tool | env | n | D | blind-spot | enforcement-gap | kappa | PABAK | PA | NA |")
         L.append("|---|---|---|---|---|---|---|---|---|---|")
         for tid, by_env in (res["gap"] or {}).items():

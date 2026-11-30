@@ -148,6 +148,7 @@ def score(root: Path, exp: dict[str, Any], out: Path, static_status: dict[str, A
         # Gate-failed (or gate-errored) cases are not test cases: they leave every runtime denominator.
         runtime_recs = [r for r in recs if r["validity"]["dry_run_server"] not in ("fail", "error")]
         r = rt_score.majority(observations)
+        res["runtime_coverage"] = runtime_coverage(runtime_recs, r)
         res["runtime"] = rt_score.score_runtime(runtime_recs, envs, r)
         res["gap"] = {tid: rt_score.score_gap(runtime_recs, envs, r, sh) for tid, sh in sorted(shats.items())}
         checks = psa_diff.load_checks(root)
@@ -158,6 +159,21 @@ def score(root: Path, exp: dict[str, Any], out: Path, static_status: dict[str, A
         write_text(out / "mismatches.jsonl", "".join(json.dumps(x, sort_keys=True) + "\n" for x in rows))
         write_text(out / "adjudication.csv", adjudication_form(res, rows))
     return res
+
+
+def runtime_coverage(recs: list[dict[str, Any]], r: dict[tuple[str, str], dict[str, Any]]) -> dict[str, Any]:
+    """Per env: cases with an observation and with a measured (non-error) result, of all runtime cases.
+
+    A time-limit cut or errors leave each env with a different subset, so runtime
+    and gap metrics are then computed on different cases (IMPL-REVIEW v0.2 m-7).
+    """
+    ids = {x["id"] for x in recs}
+    out = {}
+    for env in sorted({e for _c, e in r}):
+        got = [v for (c, e), v in r.items() if e == env and c in ids]
+        measured = sum(v["result"] != "error" for v in got)
+        out[env] = {"observed": len(got), "measured": measured, "of": len(ids), "complete": measured == len(ids)}
+    return out
 
 
 ADJ_COLUMNS = ["source", "case", "env", "tool", "detail", "mechanical_cause", "verdict", "reviewer", "note"]
