@@ -6,6 +6,10 @@ Per CNI over the defined cells Ω of M*(case):
 A cell's observed value is the majority over repeats; a cell measured "error"
 in the majority, or with no majority, is left out and counted.
 Flakiness = share of (case, cell) with more than one distinct value over repeats.
+"refused" (TCP RST) is kept apart from "deny" (timeout) in the observations.
+The runner checks that every port listens inside each pod before measuring, so
+an RST between pods comes from the dataplane, not a closed port; it is scored
+as closed and counted in refused_cells so a rejecting CNI stays visible.
 
 Static vs runtime, per case: ŝ = 1 if the static check reports a finding;
 runtime "secure" = no cell the intent closes is observed open. Mismatches are
@@ -45,7 +49,7 @@ def majority_cells(obs: list[dict[str, Any]]) -> tuple[dict[tuple[str, str], dic
 
 
 def score_cni(cases: list[dict[str, Any]], cells: dict[tuple[str, str], dict[str, str]], cni: str) -> dict[str, Any]:
-    agree = fo_n = fo_d = fc_n = fc_d = n = 0
+    agree = fo_n = fo_d = fc_n = fc_d = n = refused = 0
     excluded_error = excluded_undefined = 0
     per_case = {}
     undefined_obs: dict[str, dict[str, str]] = {}
@@ -64,6 +68,9 @@ def score_cni(cases: list[dict[str, Any]], cells: dict[tuple[str, str], dict[str
             if got == "error":
                 excluded_error += 1
                 continue
+            if got == "refused":
+                refused += 1
+                got = "deny"
             n += 1
             cn += 1
             agree += int(got == want)
@@ -78,6 +85,7 @@ def score_cni(cases: list[dict[str, Any]], cells: dict[tuple[str, str], dict[str
     return {"cells": n, "matrix_accuracy": ratio(agree, n), "false_open_rate": ratio(fo_n, fo_d),
             "false_closed_rate": ratio(fc_n, fc_d), "false_open": fo_n, "false_closed": fc_n,
             "excluded_error_cells": excluded_error, "excluded_undefined_cells": excluded_undefined,
+            "refused_cells": refused,
             "undefined_observed": undefined_obs, "per_case_accuracy": per_case}
 
 

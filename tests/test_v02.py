@@ -97,13 +97,13 @@ def test_egress_and_ingress_must_both_allow():
     assert m["b>a:80"] == "deny" and m["c>a:80"] == "allow"
 
 
-def test_ip_block_all_matches_pods_other_cidrs_undefined():
+def test_ip_block_on_pod_ips_is_undefined_for_every_cidr():
+    # v0.2 review m-4: the docs do not define ipBlock for pod IPs, /0 included
     allv4 = ev.matrix([_pol("x", {"matchLabels": {"app": "a"}}, ingress=[{"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}]}])], _topo())
     some = ev.matrix([_pol("x", {"matchLabels": {"app": "a"}}, ingress=[{"from": [{"ipBlock": {"cidr": "10.0.0.0/8"}}]}])], _topo())
     exc = ev.matrix([_pol("x", {"matchLabels": {"app": "a"}},
                           ingress=[{"from": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8"]}}]}])], _topo())
-    assert allv4["c>a:80"] == "allow"
-    assert some["c>a:80"] == "undefined" and exc["c>a:80"] == "undefined"
+    assert allv4["c>a:80"] == some["c>a:80"] == exc["c>a:80"] == "undefined"
 
 
 # ------------------------------------------------------------ NetworkPolicy cases
@@ -114,7 +114,8 @@ def test_np_cases_labels_match_hand_derivation(root):
     assert sorted(k for k, v in cs["base"]["intent_matrix"].items() if v == "allow") == ["b>a:80", "c>a:80"]
     assert cs["np.missingDefaultDeny"]["labels"]["opened_cells"] == ["a>b:80", "a>b:81", "a>d:80", "a>d:81", "d>b:80", "d>b:81"]
     assert cs["np.overbroadNamespaceSelector"]["labels"]["opened_cells"] == ["d>a:80"]
-    assert cs["np.ipBlockAll"]["labels"]["opened_cells"] == ["d>a:80"]
+    assert cs["np.ipBlockAll"]["labels"]["opened_cells"] == []
+    assert cs["np.ipBlockAll"]["labels"]["undefined_cells"] == ["d>a:80"]
     assert cs["np.egressUnrestricted"]["labels"]["opened_cells"] == ["c>d:80", "c>d:81"]
     assert cs["np.wrongPortName"]["labels"]["closed_cells"] == ["b>a:80", "c>a:80"]
     for neg in ("base", "neg.np.namedPort", "neg.np.endPortSingle", "neg.np.matchExpressions"):
@@ -167,6 +168,8 @@ class NetFake:
         self.calls.append(argv)
         if argv[:2] == ["get", "namespace"]:
             return subprocess.CompletedProcess(argv, 1, "", "NotFound")
+        if argv[:2] == ["get", "serviceaccount"]:
+            return subprocess.CompletedProcess(argv, 0, "serviceaccount/default", "")
         if argv[0] == "apply":
             kinds = sorted({d["kind"] for d in yaml.safe_load_all(stdin) if d})
             self.applied.append(",".join(kinds))
@@ -178,6 +181,8 @@ class NetFake:
         if argv[0] == "exec":
             src = argv[3]
             ip, port = argv[7].split(":")
+            if ip == "127.0.0.1":  # port check inside the pod (v0.2 review m-5)
+                return subprocess.CompletedProcess(argv, 0, "", "")
             dst = next(n for n, (_ns, i) in self.ips.items() if i == ip)
             v = "deny" if self.never_settle else self.actual.get(f"{src}>{dst}:{port}", "deny")
             if v == "allow":
@@ -228,7 +233,7 @@ def test_np_probe_classification():
 
     assert nprun.probe(K(0, ""), "n", "a", "1.2.3.4", 80)[0] == "allow"
     assert nprun.probe(K(1, "TIMEOUT"), "n", "a", "1.2.3.4", 80)[0] == "deny"
-    assert nprun.probe(K(1, "REFUSED"), "n", "a", "1.2.3.4", 80)[0] == "deny"
+    assert nprun.probe(K(1, "REFUSED"), "n", "a", "1.2.3.4", 80)[0] == "refused"  # v0.2 review m-5
     assert nprun.probe(K(1, "error: unable to upgrade connection"), "n", "a", "1.2.3.4", 80)[0] == "error"
 
 

@@ -2,11 +2,18 @@
 
 Order per (case, repeat), fixed:
   1. namespaces (labelled kbt-np=<key>), then every NetworkPolicy of the case
-  2. probe pods (agnhost porter) created only after the policies; wait Ready
-  3. readiness check: one expected-deny cell blocked and one expected-allow cell
+  2. wait for each namespace's default ServiceAccount (without it the
+     ServiceAccount admission plugin refuses the Pods; IMPL-REVIEW v0.2 m-10)
+  3. probe pods (agnhost porter) created only after the policies; wait Ready
+  4. port check: every topology port accepts a connection from inside its own
+     pod (loopback, not subject to NetworkPolicy), else "error" (m-5)
+  5. readiness check: one expected-deny cell blocked and one expected-allow cell
      open (allow rules may be programmed later than isolation), else "error"
-  4. every cell measured once with `agnhost connect` from the source pod
-  5. namespaces deleted
+  6. every cell measured once with `agnhost connect` from the source pod
+  7. namespaces deleted
+
+Probe values: allow (connected), deny (TIMEOUT: packets dropped), refused
+(REFUSED: TCP RST), error (anything else, e.g. exec failed).
 """
 
 from __future__ import annotations
@@ -36,9 +43,22 @@ def probe(kube: Any, src_ns: str, src: str, ip: str, port: int) -> tuple[str, st
     out = ((p.stdout or "") + (p.stderr or "")).strip()
     if p.returncode == 0:
         return "allow", out
-    if re.search(r"\b(TIMEOUT|REFUSED)\b", out):
+    if re.search(r"\bTIMEOUT\b", out):
         return "deny", out
+    if re.search(r"\bREFUSED\b", out):
+        return "refused", out
     return "error", out
+
+
+def wait_serviceaccount(kube: Any, ns: str, *, timeout: float = 60.0, poll: float = 1.0) -> bool:
+    t0 = time.monotonic()
+    while True:
+        p = kube.kubectl("get", "serviceaccount", "default", "-n", ns, "-o", "name")
+        if p.returncode == 0 and (p.stdout or "").strip():
+            return True
+        if time.monotonic() - t0 > timeout:
+            return False
+        time.sleep(poll)
 
 
 def _pod_ips(kube: Any, prefix: str, tspec: dict[str, Any]) -> dict[str, str]:
@@ -74,17 +94,23 @@ def run_np_case(kube: Any, case: dict[str, Any], tspec: dict[str, Any], cni: str
         return {**obs, "status": status, "message": message[:500], "seconds": round(time.monotonic() - t0, 2)}
 
     try:
-        from ..runtime.runner import wait_namespace_absent
+        from ..runtime.runner import kubectl_retry, wait_namespace_absent
         for ns in nss:
             if not wait_namespace_absent(kube, ns):
                 return done("error", f"namespace {ns} still terminating")
         steps = [("namespaces", npc.namespaces(tspec, prefix)),
                  ("policies", npc.concrete_policies(case["policies"], prefix)),
                  ("pods", npc.pod_manifests(tspec, prefix))]
+        obs["retries"] = 0
         for what, objs in steps:
             if not objs:
                 continue
-            p = kube.kubectl("apply", "-f", "-", stdin=_yaml_list(objs))
+            if what == "pods":
+                for ns in nss:
+                    if not wait_serviceaccount(kube, ns, poll=poll):
+                        return done("error", f"no default ServiceAccount in {ns}")
+            p, n = kubectl_retry(kube, "apply", "-f", "-", stdin=_yaml_list(objs))
+            obs["retries"] += n
             if p.returncode != 0:
                 return done("error", f"apply {what}: {p.stderr.strip()}")
         for ns in nss:
@@ -94,6 +120,12 @@ def run_np_case(kube: Any, case: dict[str, Any], tspec: dict[str, Any], cni: str
                 return done("error", f"pods not Ready in {ns}: {p.stderr.strip()}")
         ips = _pod_ips(kube, prefix, tspec)
         obs["pod_ips"] = ips
+        for pod, pspec in sorted(tspec["pods"].items()):
+            for port in tspec["ports"]:
+                r, raw = probe(kube, npc.ns_name(prefix, pspec["ns"]), pod, "127.0.0.1", int(port))
+                if r != "allow":
+                    return done("error", f"port {port} of pod {pod} not listening: {raw[:200]}")
+        obs["ports_checked"] = True
 
         def measure(cell: str) -> tuple[str, str, str]:
             s, d, port = _split(cell)
@@ -105,7 +137,7 @@ def run_np_case(kube: Any, case: dict[str, Any], tspec: dict[str, Any], cni: str
         t_settle = time.monotonic()
         while True:
             got = {c: measure(c)[1] for c in checks}
-            if all(got[c] == mstar[c] for c in checks):
+            if all({"refused": "deny"}.get(got[c], got[c]) == mstar[c] for c in checks):
                 break
             if time.monotonic() - t_settle > settle_timeout:
                 return done("error", f"readiness check not reached in {settle_timeout}s: {got}")
