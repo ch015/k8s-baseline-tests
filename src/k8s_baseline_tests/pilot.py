@@ -14,6 +14,13 @@ From a finished `kbt run` output directory:
 
 Each estimate is computed on the whole run and on one base fixture (the
 "one base chart" pilot of DESIGN §12 v0.1), so the two can be compared.
+
+`all_bases` counts a pair as discordant when one tool has no rule for the
+control at all, so its p_d mostly measures the difference in scope, not in
+detection (IMPL-REVIEW v0.2 m-3). `scope_matched` keeps only pairs whose
+target control both tools have a rule for (status not `unsupported`) and
+neither excludes as a declared criteria mismatch (score.json). The sample-size
+plan uses neither: it uses the design assumption in `planning_p_d`.
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ from typing import Any
 Z2 = (1.959964 + 0.841621) ** 2  # alpha = 0.05 two-sided, power 0.8
 DELTA = 0.1
 PILOT_BASE = "restricted-base-web"
+PLANNING_P_D = 0.15  # DESIGN §6.6 assumption used for the sample-size plan
 
 
 def icc_anova(groups: dict[str, list[int]]) -> float | None:
@@ -47,15 +55,26 @@ def icc_anova(groups: dict[str, list[int]]) -> float | None:
     return (msb - msw) / den
 
 
-def _pairs(out: Path, tools: list[str], base: str | None) -> list[dict[str, Any]]:
+def _excluded(out: Path, tools: list[str]) -> dict[str, set[str]]:
+    score = out / "score.json"
+    if not score.is_file():
+        return {t: set() for t in tools}
+    st = json.loads(score.read_text(encoding="utf-8")).get("static") or {}
+    return {t: set((st.get(t) or {}).get("criteria_mismatch") or {}) for t in tools}
+
+
+def _pairs(out: Path, tools: list[str], base: str | None, *, scope_matched: bool = False) -> list[dict[str, Any]]:
     recs = [json.loads(ln) for ln in (out / "cases.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
     s = {t: json.loads((out / "static" / f"{t}.json").read_text(encoding="utf-8"))["s"] for t in tools}
+    excl = _excluded(out, tools)
     rows = []
     for r in recs:
         c = r.get("target_control")
         if not c or r["labels"].get(c) != "violate" or (base and r["base"] != base):
             continue
-        rows.append({"group": r["group"], "case": r["id"],
+        if scope_matched and any(s[t][r["id"]].get(c, "unsupported") == "unsupported" or c in excl[t] for t in tools):
+            continue
+        rows.append({"group": r["group"], "case": r["id"], "control": c,
                      **{t: int(s[t][r["id"]].get(c) == "flag") for t in tools}})
     return rows
 
@@ -115,7 +134,14 @@ def _times(out: Path) -> dict[str, Any]:
 
 def estimate(root: Path, out: Path, *, tools: list[str]) -> dict[str, Any]:
     del root
+    sm_rows = _pairs(out, tools, None, scope_matched=True)
+    plan_n = Z2 * PLANNING_P_D / DELTA ** 2
     return {"tools": tools, "delta": DELTA, "z2": round(Z2, 4),
+            "planning_p_d": {"value": PLANNING_P_D, "n_independent_units": round(plan_n, 1),
+                             "note": "design assumption (DESIGN §6.6); the sample-size plan uses this value, "
+                                     "not the pilot estimates below"},
             "all_bases": _static_estimate(_pairs(out, tools, None), tools),
+            "scope_matched": {**_static_estimate(sm_rows, tools),
+                              "controls": sorted({x["control"] for x in sm_rows})},
             f"base_{PILOT_BASE}": _static_estimate(_pairs(out, tools, PILOT_BASE), tools),
             "time": _times(out)}
