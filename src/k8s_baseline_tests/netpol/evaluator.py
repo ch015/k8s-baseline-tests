@@ -14,11 +14,12 @@ Semantics (networking.k8s.io/v1, Kubernetes docs "Network Policies"):
   alone means pods in the policy's namespace; an empty `from`/`to` list or a
   missing one means all peers; an empty `ports` list or a missing one means all ports.
 
-Three-valued result: True (allow), False (deny), None (undefined). An ipBlock
-peer is evaluated against pod IPs only when its CIDR is /0 without `except`
-(it then covers every IPv4 pod IP); any other ipBlock depends on the IPs a
-cluster assigns and is reported undefined. Whether ipBlock applies to pod IPs
-at all is checked empirically (DESIGN §5.5 [rev5]).
+Three-valued result: True (allow), False (deny), None (undefined). Every
+ipBlock peer is undefined for pod-to-pod traffic, /0 included: the docs say
+ipBlock "should be" cluster-external IPs and do not define whether it matches
+pod IPs. Taking the observed CNI behaviour as the label would use the same
+measurement as both answer and test (IMPL-REVIEW v0.2 m-4), so such cells are
+excluded from MA/FO/FC and reported as implementation observations.
 """
 
 from __future__ import annotations
@@ -91,10 +92,7 @@ def policy_types(pol: dict[str, Any]) -> list[str]:
 
 def _peer(peer: dict[str, Any], policy_ns: str, other: Pod, topo: Topology) -> Tri:
     if "ipBlock" in peer:
-        blk = peer["ipBlock"]
-        net = ipaddress.ip_network(blk["cidr"], strict=False)
-        if net.prefixlen == 0 and net.version == 4 and not blk.get("except"):
-            return True
+        ipaddress.ip_network(peer["ipBlock"]["cidr"], strict=False)  # still reject a malformed CIDR
         return None
     if "namespaceSelector" in peer:
         if not selector_matches(peer["namespaceSelector"], topo.namespaces.get(other.ns, {})):

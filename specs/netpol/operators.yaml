@@ -4,6 +4,8 @@
 # kind: violate  = intended to open a cell the intent closes (security violation)
 #       breakage = intended to close a cell the intent opens (over-restrictive)
 #       negative = rewrites the policy without changing any cell
+#       implementation-defined = changes only cells the docs leave undefined
+#                  (ipBlock on pod IPs); observed, not scored
 # The labels are not taken from `kind`: every case is labelled from M*(case)
 # vs M*(base) by the reference evaluator, and lint-np checks the two agree.
 schema_version: 1
@@ -17,8 +19,8 @@ operators:
     doc: "cross-namespace peer becomes namespaceSelector {} (every pod in every namespace)"
     edits: [{op: set, policy: x/allow-web-ingress, path: spec.ingress.0.from.1, value: {namespaceSelector: {}}}]
   - id: np.ipBlockAll
-    kind: violate
-    doc: "ingress peer ipBlock 0.0.0.0/0 added; matches pod IPs if the CNI applies ipBlock to pod traffic"
+    kind: implementation-defined
+    doc: "ingress peer ipBlock 0.0.0.0/0 added; whether it matches pod IPs is not defined by the docs"
     edits: [{op: append, policy: x/allow-web-ingress, path: spec.ingress.0.from, value: {ipBlock: {cidr: 0.0.0.0/0}}}]
   - id: np.egressUnrestricted
     kind: violate

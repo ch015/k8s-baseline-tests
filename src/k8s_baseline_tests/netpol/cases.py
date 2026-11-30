@@ -87,7 +87,8 @@ def generate(root: Path) -> list[dict[str, Any]]:
         mstar = ev.matrix(pols, topo)
         lab = label(intent, mstar)
         kind = op["kind"] if op else "negative"
-        expect_kind = "violate" if lab["violates"] else "breakage" if lab["breaks"] else "negative"
+        expect_kind = ("violate" if lab["violates"] else "breakage" if lab["breaks"]
+                       else "implementation-defined" if lab["undefined_cells"] else "negative")
         if kind != expect_kind:
             raise KbtError(f"{oid}: declared kind {kind} but the evaluator says {expect_kind} ({lab})")
         cid = f"np/{oid}"

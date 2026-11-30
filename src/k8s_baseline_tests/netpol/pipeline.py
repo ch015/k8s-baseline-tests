@@ -50,7 +50,7 @@ def score_all(root: Path, out: Path) -> dict[str, Any]:
     static = json.loads((out / "static.json").read_text(encoding="utf-8"))
     res: dict[str, Any] = {
         "cases": len(cs),
-        "by_kind": {k: sum(1 for c in cs if c["kind"] == k) for k in ("violate", "breakage", "negative")},
+        "by_kind": {k: sum(1 for c in cs if c["kind"] == k) for k in ("violate", "breakage", "negative", "implementation-defined")},
         "cells_per_case": len(ev.topology_from(tspec).cells()),
         "static": {tid: {"flagged": sum(v.values()), "of": len(v)} for tid, v in static.items()},
         "static_label_agreement": {tid: {"tp": sum(1 for c in cs if v.get(c["id"]) == 1 and c["labels"]["violates"]),
