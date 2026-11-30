@@ -1,7 +1,7 @@
 # k8s-baseline-tests 설계 문서 (DESIGN.md)
 
-- 상태: **v0.2-rev5 (PSS 정적 + PSA 런타임을 로컬 kind에서 실측, NetworkPolicy 참조 평가기와 kindnet·Calico 실측)**. rev4에 v0.2 구현과 첫 실클러스터 실행 결과를 반영한 개정본(rev5, [rev5] 표시, 요약은 §16). rev4는 v0.1 구현 독립 검토 반영본이다. 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
-- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4, 2026-11-30 rev5)
+- 상태: **v0.2-rev6 (PSS 정적 + PSA 런타임을 로컬 kind에서 실측, NetworkPolicy 참조 평가기와 kindnet·Calico 실측)**. rev6은 v0.2 구현 독립 검토를 반영한 개정본이다([rev6] 표시, 요약은 §16.6). rev5는 rev4에 v0.2 구현과 첫 실클러스터 실행 결과를 반영한 개정본이다([rev5] 표시, 요약은 §16). rev4는 v0.1 구현 독립 검토 반영본이다. 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
+- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4, 2026-11-30 rev5, 2026-11-30 rev6)
 - 라이선스: MIT (본 저장소의 코드와 문서. 외부 도구, 표준 문서, 차트는 각자의 라이선스를 따른다. §4 참조)
 
 > **사실 확인 표기 규칙**
@@ -257,7 +257,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 - 정답 = **기대 연결성 행렬** M*(src, dst, port, proto) ∈ {allow, deny}. NetworkPolicy 의미론(Kubernetes 문서의 선택자 규칙, 기본 격리 규칙)으로 계산하는 **참조 평가기**를 본 프로젝트가 작성하고, 손으로 계산한 소형 사례로 검증한다.
 - `hostNetwork` Pod, 이미 열린 연결, 노드 로컬 트래픽처럼 문서가 "구현마다 다를 수 있음"으로 둔 셀은 **미정(undefined)** 으로 표시하고 채점에서 제외한 뒤 따로 보고한다.
 - **측정 순서(고정)**: (1) 서버·클라이언트 Pod 생성 전에 NetworkPolicy 적용, (2) 준비 확인: 기대 deny 셀 하나가 막히고 **기대 allow 셀 하나가 열릴 때까지** 대기(문서상 allow 규칙은 격리 규칙보다 늦게 적용될 수 있음 ✅), 제한 시간 초과 시 error, (3) 전체 행렬 측정. 정책보다 먼저 만든 Pod로 측정하지 않는다(처리 전 Pod는 보호 없이 시작될 수 있음 ✅).
-- [rev5] **v0.2 구현**: 토폴로지는 네임스페이스 3개(x, y, z)와 프로브 Pod 4개(a, b ∈ x, c ∈ y, d ∈ z; agnhost `porter`가 80·81 TCP를 연다), 셀은 자기 자신을 뺀 (src, dst, port) 24개다. 의도한 정책 집합(`specs/netpol/base.yaml`)은 b→a:80과 c→a:80만 연다. 변이 5개(위반 4, 과잉 차단 1)와 음성 대조 3개를 더해 9 케이스이고, 레이블은 M*(case)와 M*(base)의 셀 비교로 정한다(`netpol/evaluator.py`, `netpol/cases.py`). ipBlock은 `/0`(except 없음)일 때만 Pod IP를 포함한다고 보고, 그 밖의 CIDR은 클러스터가 주는 IP에 달려 있어 미정으로 둔다. ⚠️ Pod 간 트래픽에 ipBlock이 적용되는지는 문서가 정하지 않으므로 실측으로 확인한다(kindnet·Calico 모두 적용됨, §16.4). 측정 순서는 위의 고정 순서 그대로이며, 프로브는 `agnhost connect --timeout=2s`, 성공 = allow, TIMEOUT/REFUSED = deny, 그 밖의 실패 = error다.
+- [rev5] **v0.2 구현**: 토폴로지는 네임스페이스 3개(x, y, z)와 프로브 Pod 4개(a, b ∈ x, c ∈ y, d ∈ z; agnhost `porter`가 80·81 TCP를 연다), 셀은 자기 자신을 뺀 (src, dst, port) 24개다. 의도한 정책 집합(`specs/netpol/base.yaml`)은 b→a:80과 c→a:80만 연다. 변이 5개(위반 4, 과잉 차단 1 → [rev6] 위반 3, 과잉 차단 1, 구현 정의 1)와 음성 대조 3개를 더해 9 케이스이고, 레이블은 M*(case)와 M*(base)의 셀 비교로 정한다(`netpol/evaluator.py`, `netpol/cases.py`). ~~ipBlock은 `/0`(except 없음)일 때만 Pod IP를 포함한다고 보고~~ [rev6] **ipBlock 피어는 CIDR과 관계없이(`/0` 포함) Pod 간 셀에서 미정(undefined)이다.** 문서는 ipBlock이 클러스터 외부 IP"여야 한다(should be)"고만 하고 Pod IP에 맞는지는 정하지 않는다. rev5처럼 실측과 맞았다는 이유로 정답에 넣으면 같은 측정이 정답과 시험 양쪽에 쓰인다. 그래서 `np.ipBlockAll`은 위반이 아니라 `implementation-defined` 케이스로 두고, 그 셀(d→a:80)은 MA·FO·FC에서 빼고 "구현 관찰"(`undefined_observed`)로만 보고한다. 측정 순서는 위의 고정 순서에 두 단계를 더했다: 프로브 Pod 전에 각 네임스페이스의 `default` ServiceAccount가 생길 때까지 기다리고(없으면 ServiceAccount 어드미션이 Pod를 거부한다), Pod가 Ready가 된 뒤 각 Pod 안에서 루프백(`127.0.0.1`, NetworkPolicy 대상 아님)으로 모든 토폴로지 포트가 열려 있는지 확인한다. 프로브는 `agnhost connect --timeout=2s`, 성공 = allow, TIMEOUT = deny, REFUSED(TCP RST) = refused, 그 밖의 실패 = error다. refused는 포트가 열려 있음을 같은 실행에서 확인했으므로 데이터플레인이 연결을 거절한 것으로 보고 "닫힘"으로 채점하되, `refused_cells`로 따로 센다(거절 방식의 CNI를 구분하기 위함).
 - [rev2] **fail-open 구현 주의**: kind v0.33.0의 kindnetd는 정책 데이터플레인을 `FailOpen: true`로 설정한다 ✅(`images/kindnetd/cmd/kindnetd/main.go`). 정책 처리 오류가 "차단 실패(False-Open)"로 나타날 수 있으므로, kindnet 환경의 False-Open 셀은 kindnetd 로그와 함께 기록하고 EG 하위 유형 중 구현 공백 후보로 표시한다.
 
 ### 5.6 RBAC 정답: 필요 권한 집합과 부여 권한 집합
@@ -311,6 +311,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 - **False-Open Rate**: FO_e = |{ω : M*(ω)=deny ∧ M_e(ω)=allow}| / |{ω : M*(ω)=deny}|
 - **False-Closed Rate**: FC_e = |{ω : M*(ω)=allow ∧ M_e(ω)=deny}| / |{ω : M*(ω)=allow}|
 - **Flakiness**: 같은 케이스를 반복했을 때 결과가 하나라도 다른 케이스 비율(반복 수는 §7.5).
+  - [rev6] `error`(API 전송 실패·하네스 오류) 반복은 결과가 아니라 측정 실패이므로 다수결과 Flakiness에서 뺀다. 결과를 낸 반복이 2개 이상인 케이스만 분모에 들어간다. error는 **측정 오류율**(error 작업 / 전체 작업)로 따로 보고하고, Runtime Expectation Accuracy의 분모와 조정 양식에서도 뺀다(다시 실행할 대상이지 사람이 판정할 대상이 아니다). 모든 반복이 error인 케이스만 r_e(t) = error다. v0.2 검토 실행에서 flaky로 집계된 24쌍이 모두 error가 섞인 경우였다(§16.6).
 
 ### 6.3 정적–런타임 차이 (RQ3)
 
@@ -345,6 +346,7 @@ base chart b (프로파일 p_b) ──(변이 연산자 m + 필요한 보조 변
 - **다중 비교**: §7.6 사전 지정 비교에 Holm 보정.
 - **사전 표본 계산(근사)**: 쌍체 이진 판정에서 재현율 차이 δ를 검출하는 데 필요한 독립 단위 수는 대략 n ≈ (z_{1−α/2} + z_{1−β})² · p_d / δ² (p_d = 두 도구 판정이 다른 비율)이다(McNemar 근사. 출처 후보: Connor, "Sample Size for Testing Differences in Proportions for the Paired-Sample Design", *Biometrics* 43(1):207, 1987, DOI 10.2307/2531961 — 서지 ✅ Crossref. 이 근사식이 원문 식과 같은지는 ⚠️ 본문 미대조. 다음 확인: v0.1 파일럿 후 표본 재계산 시 원문 식으로 다시 계산). α=0.05, 검정력 0.8, δ=0.1, p_d=0.15로 두면 n ≈ 7.84 × 0.15 / 0.01 ≈ 118. 변이 그룹 안의 상관을 설계 효과 DEFF = 1 + (m−1)ρ (그룹당 케이스 m, 그룹 내 상관 ρ)로 반영하면 m=6, ρ=0.5일 때 DEFF=3.5. 따라서 위반 케이스 약 **410개(≈ 118 × 3.5)**, 변이 그룹 약 70개가 필요하다. v0.1 계획 규모(§7.5)는 이를 넘는다. p_d와 ρ는 v0.1 파일럿(기준 차트 1개)에서 추정해 다시 계산하고 그 결과를 문서에 고정한다.
 - [rev5] **파일럿 결과(`kbt pilot`, v0.1 전체 실행)**: 목표 통제 위반 쌍 714개(변이 그룹 80개, 그룹당 평균 m = 8.9쌍), 도구 쌍 Kyverno CLI ↔ kube-score에서 **p_d = 0.908**, 그룹 내 상관(일원 분산분석 ICC) **ρ = 1.0**이다. 기준 차트 1개(`restricted-base-web`, 180쌍·25그룹)만 쓰면 p_d = 0.900, ρ = 1.0으로 같다. ρ = 1은 정적 도구가 결정론적이라 같은 연산자의 경로·리소스 변형에서 판정이 같기 때문이다. 따라서 DEFF = m이고 **독립 단위는 사실상 변이 그룹**이다. 계획값 p_d = 0.15, δ = 0.1이면 필요한 그룹은 약 118개로 v0.1의 80개보다 많다. 즉 v0.1 행렬은 재현율 차이 0.1 수준의 도구 비교에는 검정력이 부족하다(실측 p_d에서는 관찰된 차이 0.908을 검출하는 데 그룹 9개면 충분하다). 대응: 도구 비교의 단위를 변이 그룹으로 보고(§6.6의 그룹 부트스트랩과 같은 단위), 작은 차이를 비교하려면 기준 차트와 연산자를 늘려 그룹을 118개 이상으로 만든다(v0.4). Kyverno ↔ `ref-pss`는 p_d = 0이라 쓸모가 없다. 이 근사식과 Connor(1987) 원문 식의 대조는 여전히 ⚠️ 미완이다.
+- [rev6] **p_d 해석 정정**: 위 p_d = 0.908은 kube-score의 `unsupported`(규칙 없음)도 "놓침"으로 세므로 사실상 1 − (kube-score 목표 커버리지)이고, 탐지 능력이 아니라 **범위의 차이**다. `kbt pilot`은 이제 두 도구 모두 규칙이 있고 어느 쪽도 기준 불일치로 제외하지 않은 통제로 한정한 **scope 일치 p_d**도 낸다. v0.1 행렬에서는 `privileged` 하나, 36쌍·4그룹, p_d = 0으로 추정에 쓰기엔 작다. 따라서 **표본 계획은 파일럿 값이 아니라 설계 가정 p_d = 0.15를 쓴다**(`pilot.json`의 `planning_p_d`, 독립 단위 약 118개). scope가 겹치는 도구 쌍을 늘리기 전에는 이 가정을 실측으로 바꿀 수 없다.
 - 런타임 반복 결과는 다수결로 r_e(t)를 정하고, 불일치 자체를 Flakiness로 보고한다.
 
 ## 7. 실험 설계와 기준선
@@ -878,7 +880,7 @@ k8s-baseline-tests/
 | Calico v3.33.1 | 216 | 1.000 | 0.000 | 0.000 | 0 | 0 |
 
 - deny 셀은 두 CNI 모두 TIMEOUT(패킷 drop)으로 나왔다. 준비 확인은 실행마다 약 2.1초(첫 deny 셀의 연결 시간 초과)에 끝났다.
-- ipBlock `0.0.0.0/0`은 두 CNI 모두 Pod 간 트래픽에 적용됐다(`np.ipBlockAll`의 d→a:80이 열림). 참조 평가기의 가정과 같다.
+- ipBlock `0.0.0.0/0`은 두 CNI 모두 Pod 간 트래픽에 적용됐다(`np.ipBlockAll`의 d→a:80이 열림). ~~참조 평가기의 가정과 같다.~~ [rev6] 이 셀은 정답에서 미정으로 바꿨고, 위 관찰은 구현 관찰로만 남는다(§5.5 [rev6]).
 - **정적 존재 검사 vs 런타임 격리(H2 뒷부분)**: 내장 `np-exists`와 kube-score `pod-networkpolicy`는 같은 판정을 냈다. finding이 없는 8 케이스 중 런타임에서 의도한 차단이 지켜진 것은 5개로 **정밀도 0.625**다. 놓친 3개는 `np.overbroadNamespaceSelector`, `np.ipBlockAll`, `np.egressUnrestricted`로, 정책이 모든 Pod를 선택하고 있어 존재 검사로는 보이지 않는다. 케이스 9개짜리 점추정이므로 H2의 "정밀도 < 0.7" 판정 기준(95% CI 하한)에는 쓸 수 없다.
 - **CNI 간 차이(H2 앞부분)**: 이 9 케이스에서는 차이가 없다. 두 구현 모두 문서 의미론대로 동작했다. fail-open(kindnetd) 효과나 구현 차이를 보려면 정책 처리 오류·대규모 정책·named port 경계 같은 케이스와 정책 미구현 대조군(flannel)이 필요하다(미구현).
 
@@ -888,3 +890,24 @@ k8s-baseline-tests/
 - LLM 기반 방법: 이 저장소의 범위(§3.2)에 없다. LLM 호출 코드도, 실제 모델 결과도 없다.
 - 사람 판정: 불일치 조정은 양식과 절차만 있다(`docs/adjudication.md`, `adjudication.csv`의 verdict 열은 비어 있음). 정답 독립 검토(gold)와 사람 참가자 실험은 하지 않았다.
 - 외부 클러스터·클라우드 계정에는 어떤 요청도 보내지 않았다. 네트워크 사용은 고정 URL 다운로드(체크섬 확인)와 컨테이너 이미지 pull(digest 고정)뿐이다.
+
+### 16.6 v0.2 구현 독립 검토 반영 [rev6]
+
+독립 검토(조건부 승인, blocker 0 · major 2 · minor 10)를 반영했다. 지적마다 `tests/test_review_v02.py`에 회귀 테스트가 있고, 28개 모두 수정 전 커밋(`bc4e7db`)에서 실패하고 수정 후 통과함을 확인했다.
+
+| ID | 문제 | 수정 | 위치 |
+|---|---|---|---|
+| M-1 | 부하 호스트에서 `kubectl apply`가 매번 OpenAPI를 받다 실패(error 108건, 30분 상한으로 86% 완료). 재시도 없음. README 수치에 조건 없음 | 런타임 `apply --validate=false`(게이트가 서버 dry-run으로 이미 검증). 일시 오류(전송·TLS·타임아웃·OpenAPI·ServiceAccount 미생성)와 subprocess 시간 초과는 최대 4회(2·4·8초) 재시도, 어드미션 거부는 재시도 안 함. 관찰마다 `retries`. 미완료·측정 공백이면 보고서 맨 위 경고. README에 호스트 조건 명시 | `runtime/observe.py` `TRANSIENT_RE`, `runtime/runner.py` `kubectl_retry`·`APPLY`, `report.py` `partial_runtime` |
+| M-2 | Flakiness와 기대 일치가 `error`를 결과로 셈(flaky 24쌍 모두 error 포함) | 다수결·Flakiness는 결과를 낸 반복만. error는 `measurement_errors`(작업 단위 오류율)로 따로, 기대 일치 분모와 조정 양식에서 제외 | `scoring/runtime.py` `majority`·`score_runtime`, §6.2 [rev6] |
+| m-1 | 불일치 파싱·PSA 대조가 repeat 0만 사용 | 다수결 결과를 낸 가장 이른 반복(`representative`) 사용 | `scoring/runtime.py`, `runtime/psa_diff.py`, `scoring/mismatch.py` |
+| m-2 | 안전장치 명령 시간 초과가 traceback | `TimeoutExpired`를 문제 목록으로 보고(fail-closed 유지) | `runtime/safety.py` `default_run` |
+| m-3 | p_d가 범위 차이를 셈 | scope 일치 p_d 추가, 표본 계획 값(`planning_p_d` = 0.15) 명시 | `pilot.py`, §6.6 [rev6] |
+| m-4 | ipBlock `/0`의 정답이 실측에 기댐 | 모든 ipBlock을 Pod 간 셀에서 미정으로, `np.ipBlockAll`은 `implementation-defined` | `netpol/evaluator.py`, `specs/netpol/operators.yaml`, §5.5 [rev6] |
+| m-5 | REFUSED를 정책 deny로 셈 | `refused`로 따로 기록. 측정 전 Pod 안 루프백 포트 확인, 통과 시 refused를 닫힘으로 채점하고 `refused_cells`로 셈 | `netpol/runner.py`, `netpol/score.py` |
+| m-6 | Calico `podSubnet` 192.168.0.0/16이 흔한 LAN과 겹침 | 10.244.0.0/16, `CALICO_IPV4POOL_CIDR` 설정, 설치 후 IPPool 확인 | `kind/cluster-calico.yaml`, `specs/envs/cni.yaml`, `runtime/runner.py` `set_pool_cidr` |
+| m-7 | 부분 실행에서 환경마다 다른 부분집합으로 계산한다는 표시 없음 | `score.json` `runtime_coverage`, 런타임·정적–런타임 표 위 "Partial" 줄 | `pipeline.py` `runtime_coverage`, `report.py` |
+| m-8 | 프로브 판정 테스트가 합성 문자열 | 실제 `agnhost connect` 출력(열림·정책 차단·닫힌 포트) 픽스처 | `scripts/capture_kind_fixtures.py --agnhost`, `tests/fixtures/kind-v1.37.0/agnhost-connect.json` |
+| m-9 | 기록용(CI 값 변경은 v0.1 검토 반영) | 해당 없음 | — |
+| m-10 | 기본 ServiceAccount 생성 전 Pod 생성(kindnet 6/27 error) | NP: Pod 전 ServiceAccount 대기 + 재시도. PSS: 해당 FailedCreate 이벤트는 판정에 쓰지 않고 계속 대기, Pod apply는 재시도 | `netpol/runner.py` `wait_serviceaccount`, `runtime/observe.py` `decide_workload` |
+
+**검토 반영 후 실측(새 clone, 2026-11-30, 같은 VM에서 다른 세션의 컨테이너가 함께 돌던 상태)**: PSS 전체 런타임 21분 52초, 5,296/5,296 작업, 측정 오류 0, 재시도 0회. 지표는 §16.2와 같다(Enforcement Rate 1.000, DF 0.833, 기대 일치 1.000, Flakiness 0, PSA 차등 대조 1,104/1,104, 경고만 1,084/1,104, Kyverno D = 0). 재시도 경로는 이 실행에서 쓰이지 않았으므로 실제 과부하에서의 효과는 ⚠️ 오프라인 테스트로만 확인했다. NetworkPolicy는 kindnet 183초, Calico 153초(+ 설치 64초, IPPool 10.244.0.0/16, Pod IP 10.244.x), 두 CNI 모두 215개 정의 셀에서 MA 1.000, FO·FC 0, error 0/27, refused 0셀, 정적 존재 검사 정밀도 0.625. 포트 확인과 대기로 실행이 첫 측정(97·109초)보다 길다.

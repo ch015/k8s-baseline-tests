@@ -11,7 +11,7 @@ needs a person:
 
 | source | what disagrees |
 |---|---|
-| `runtime-expectation` | observed runtime result ≠ `expected_runtime` written before the run |
+| `runtime-expectation` | observed runtime result ≠ `expected_runtime` written before the run (cases whose result is `error` are not listed: they are measurement failures to re-run, see `score.json` `runtime.<env>.measurement_errors`) |
 | `psa-differential` | checks PSA reported ≠ checks the control labels predict (§5.4 [rev5]) |
 | `static-vs-runtime` | profile-matched static judgement ŝ ≠ runtime result r̂ (§6.3); the `mechanical_cause` column is kbt's first reading (see `mismatches.jsonl` for the per-control detail) |
 
@@ -30,6 +30,8 @@ or the reverse).
 
 ## Steps
 
+0. If the report starts with **Partial runtime run**, finish or re-run first
+   (`--resume`); a partial run scores each environment on a different subset.
 1. Open `adjudication.csv` and the matching rows in `score.json`
    (`psa_differential`, `runtime.*.expectation_mismatches`) and `mismatches.jsonl`.
 2. For each row read the evidence: the case manifest in `manifests/`, the
