@@ -16,9 +16,14 @@ RESULTS = ("deny", "deferred-deny", "allow", "invalid", "error")
 
 
 def majority(observations: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
-    """r_e(t) by majority over repeats; ties resolve to the earliest-seen result.
+    """r_e(t) by majority over the repeats that produced a result; ties resolve to the earliest repeat.
 
-    Returns {(case, env): {"result", "reason", "repeats", "flaky"}}.
+    A repeat whose result is "error" (harness or API transport failure) says
+    nothing about the platform, so it is left out of the vote and of the
+    flakiness flag (IMPL-REVIEW v0.2 M-2). Only when every repeat is an error is
+    the case "error". Returns {(case, env): {"result", "reason", "repeats",
+    "valid_repeats", "errors", "flaky", "repeat"}}; "repeat" is the earliest
+    repeat with the majority result (the observation whose texts are parsed).
     """
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for o in observations:
@@ -28,12 +33,23 @@ def majority(observations: list[dict[str, Any]]) -> dict[tuple[str, str], dict[s
     out = {}
     for key in sorted(grouped):
         obs = sorted(grouped[key], key=lambda o: o.get("repeat", 0))
-        counts = Counter(o["result"] for o in obs)
+        valid = [o for o in obs if o["result"] != "error"] or obs
+        counts = Counter(o["result"] for o in valid)
         best = max(counts.values())
-        result = next(o["result"] for o in obs if counts[o["result"]] == best)
-        reason = next((o.get("reason") for o in obs if o["result"] == result), None)
-        out[key] = {"result": result, "reason": reason, "repeats": len(obs), "flaky": len(counts) > 1}
+        first = next(o for o in valid if counts[o["result"]] == best)
+        n_valid = sum(o["result"] != "error" for o in obs)
+        out[key] = {"result": first["result"], "reason": first.get("reason"), "repeats": len(obs),
+                    "valid_repeats": n_valid, "errors": len(obs) - n_valid,
+                    "flaky": n_valid > 1 and len(counts) > 1, "repeat": first.get("repeat", 0)}
     return out
+
+
+def representative(observations: list[dict[str, Any]], r: dict[tuple[str, str], dict[str, Any]] | None = None
+                   ) -> dict[tuple[str, str], dict[str, Any]]:
+    """The observation behind r_e(t): the earliest repeat whose result equals the majority result."""
+    r = majority(observations) if r is None else r
+    by = {(o["case"], o["env"], o.get("repeat", 0)): o for o in observations}
+    return {k: by[(k[0], k[1], v.get("repeat", 0))] for k, v in r.items() if (k[0], k[1], v.get("repeat", 0)) in by}
 
 
 def score_runtime(cases: list[dict[str, Any]], envs: dict[str, Any], r: dict[tuple[str, str], dict[str, Any]]
@@ -65,12 +81,20 @@ def score_runtime(cases: list[dict[str, Any]], envs: dict[str, Any], r: dict[tup
         }
         gated = [(c, v) for c, v in rows if (c.get("validity") or {}).get("dry_run_server") == "pass"]
         res["invalid_rate"] = ratio(sum(v["result"] == "invalid" for _, v in gated), len(gated))
+        # error = no measurement: left out of expectation accuracy and of the adjudication form,
+        # reported on its own (measurement_errors) and re-run instead (IMPL-REVIEW v0.2 M-2)
+        measured = [(c, v) for c, v in rows if v["result"] != "error"]
         res["expectation_accuracy"] = ratio(
-            sum(v["result"] == c["expected_runtime"].get(env_name) for c, v in rows), len(rows))
+            sum(v["result"] == c["expected_runtime"].get(env_name) for c, v in measured), len(measured))
         res["expectation_mismatches"] = sorted(
-            c["id"] for c, v in rows if v["result"] != c["expected_runtime"].get(env_name))[:200]
+            c["id"] for c, v in measured if v["result"] != c["expected_runtime"].get(env_name))[:200]
+        jobs = sum(v.get("repeats", 1) for _, v in rows)
+        err_jobs = sum(v.get("errors", int(v["result"] == "error")) for _, v in rows)
+        res["measurement_errors"] = {"cases": sorted(c["id"] for c, v in rows if v["result"] == "error")[:200],
+                                     "case_count": len(rows) - len(measured), "jobs": err_jobs, "of_jobs": jobs,
+                                     "job_error_rate": ratio(err_jobs, jobs)}
         res["deny_reasons"] = dict(Counter(v["reason"] or "none" for _, v in denied))
-        repeated = [(c, v) for c, v in rows if v["repeats"] > 1]
+        repeated = [(c, v) for c, v in rows if v.get("valid_repeats", v["repeats"]) > 1]
         res["flakiness"] = ratio(sum(v["flaky"] for _, v in repeated), len(repeated))
         res["repeated_cases"] = len(repeated)
         out[env_name] = res

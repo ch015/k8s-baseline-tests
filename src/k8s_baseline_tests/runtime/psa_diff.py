@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..scoring.runtime import representative
 from ..util import load_yaml
 
 PSA_RE = re.compile(r'violates? PodSecurity "(baseline|restricted):[^"]+": (.*)')
@@ -90,7 +91,9 @@ def _texts(o: dict[str, Any] | None) -> list[str]:
 
 def compare(records: list[dict[str, Any]], observations: list[dict[str, Any]], profiles: dict[str, list[str]],
             checks: dict[str, Any]) -> dict[str, Any]:
-    by = {(o["case"], o["env"]): o for o in observations if int(o.get("repeat", 0)) == 0}
+    # the observation behind the majority result, not repeat 0: a repeat-0 error
+    # must not drop a case that later repeats measured (IMPL-REVIEW v0.2 m-1)
+    by = representative(observations)
     res: dict[str, Any] = {}
     for level, envs in SOURCES.items():
         agree = n = 0

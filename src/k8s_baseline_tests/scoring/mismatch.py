@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..runtime import psa_diff
-from .runtime import DENIED
+from .runtime import DENIED, representative
 
 
 def rows(records: list[dict[str, Any]], envs: dict[str, Any], r: dict[tuple[str, str], dict[str, Any]],
@@ -29,7 +29,8 @@ def rows(records: list[dict[str, Any]], envs: dict[str, Any], r: dict[tuple[str,
          shats: dict[str, dict[str, dict[str, int]]], excluded: dict[str, dict[str, str]],
          checks: dict[str, Any]) -> list[dict[str, Any]]:
     by_id = {x["id"]: x for x in records}
-    first = {(o["case"], o["env"]): o for o in sorted(observations, key=lambda o: o.get("repeat", 0), reverse=True)}
+    # parse the observation that produced the majority result r (IMPL-REVIEW v0.2 m-1)
+    first = representative(observations, r)
     out = []
     for tid in sorted(shats):
         for env_name, env in sorted(envs.items()):

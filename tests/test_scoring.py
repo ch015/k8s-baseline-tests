@@ -113,7 +113,11 @@ def test_majority_and_flakiness():
     obs = [{"case": "a", "env": "none", "repeat": i, "result": r, "reason": None}
            for i, r in enumerate(["allow", "error", "allow"])]
     m = rt.majority(obs)
-    assert m[("a", "none")]["result"] == "allow" and m[("a", "none")]["flaky"]
+    # an error repeat is not a result: allow/error/allow is not flaky (v0.2 review M-2)
+    assert m[("a", "none")]["result"] == "allow" and not m[("a", "none")]["flaky"]
+    assert m[("a", "none")]["errors"] == 1
+    obs[1]["result"] = "deny"
+    assert rt.majority(obs)[("a", "none")]["flaky"]
 
 
 def test_runtime_and_gap_metrics():
