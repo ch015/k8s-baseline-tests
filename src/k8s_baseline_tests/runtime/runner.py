@@ -31,6 +31,10 @@ DEFAULT_CLUSTER = "kbt-v01"
 # several checks it passes 500 characters, and a shorter cut loses checks the
 # PSA differential (psa_diff.py) needs.
 MAX_MESSAGE = 4000
+# Transient API failures (observe.TRANSIENT_RE, subprocess timeouts) are retried
+# with exponential backoff: RETRY_ATTEMPTS calls in all, waiting 2, 4, 8 s.
+RETRY_ATTEMPTS = 4
+RETRY_BACKOFF = 2.0
 
 
 def kubeconfig_path(root: Path) -> Path:
@@ -171,6 +175,35 @@ def cluster_down(root: Path, cluster: str = DEFAULT_CLUSTER) -> str:
     return f"cluster {cluster} deleted"
 
 
+def kubectl_retry(kube: Any, *args: str, stdin: str | None = None, timeout: int = 120,
+                  attempts: int = RETRY_ATTEMPTS) -> tuple[subprocess.CompletedProcess[str], int]:
+    """kubectl with retries for transient failures only. Returns (last result, retries used).
+
+    An admission denial, a validation error or any other non-transient failure is
+    returned at once. A subprocess timeout on the last attempt is re-raised.
+    """
+    for i in range(attempts):
+        last = i == attempts - 1
+        try:
+            p = kube.kubectl(*args, stdin=stdin, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if last:
+                raise
+            time.sleep(RETRY_BACKOFF * 2 ** i)
+            continue
+        if p.returncode == 0 or last or not observe.is_transient(p.stderr or ""):
+            return p, i
+        time.sleep(RETRY_BACKOFF * 2 ** i)
+    raise AssertionError("unreachable")
+
+
+# The runtime `apply` skips kubectl's client-side schema validation: the validity
+# gate already validated the same manifest with a server dry run, and the
+# client-side check downloads the OpenAPI document on every call, which failed
+# under load on a real run (IMPL-REVIEW v0.2 M-1: 99 of 108 errors).
+APPLY = ("apply", "--validate=false", "-f", "-")
+
+
 def _ns_manifest(name: str, labels: dict[str, str]) -> str:
     return dump_yaml({"apiVersion": "v1", "kind": "Namespace",
                       "metadata": {"name": name, "labels": {"app.kubernetes.io/part-of": "kbt", **labels}}})
@@ -242,30 +275,46 @@ def run_case(kube: Any, case: Case, env_name: str, env: dict[str, Any], timeouts
         return {**obs, "result": result, "reason": reason, "message": message[:MAX_MESSAGE],
                 "seconds": round(time.monotonic() - t0, 2)}
 
+    retries = 0
+
+    def call(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+        nonlocal retries
+        p, n = kubectl_retry(kube, *args, stdin=stdin)
+        retries += n
+        obs["retries"] = retries
+        return p
+
+    obs["retries"] = 0
     try:
         if not wait_namespace_absent(kube, ns):
             return done("error", None, f"namespace {ns} still terminating")
-        p = kube.kubectl("apply", "-f", "-", stdin=_ns_manifest(ns, env.get("namespace_labels") or {}))
+        p = call(*APPLY, stdin=_ns_manifest(ns, env.get("namespace_labels") or {}))
         if p.returncode != 0:
             return done("error", None, p.stderr.strip())
-        p = kube.kubectl("apply", "-f", "-", stdin=dump_yaml(manifest))
+        p = call(*APPLY, stdin=dump_yaml(manifest))
         obs["warnings"] = [ln for ln in (p.stderr or "").splitlines() if ln.startswith("Warning:")]
         if p.returncode != 0:
             result, reason = observe.decide_apply_failure(p.stderr, rules)
             return done(result, reason, p.stderr.strip())
         if kind == "CronJob":
-            p = kube.kubectl("create", "job", "w-run", "--from=cronjob/w", "-n", ns)
-            if p.returncode != 0:
+            p = call("create", "job", "w-run", "--from=cronjob/w", "-n", ns)
+            # a retried create may find the Job a lost response already created
+            if p.returncode != 0 and not (retries and "AlreadyExists" in (p.stderr or "")):
                 result, reason = observe.decide_apply_failure(p.stderr, rules)
                 return done(result, reason, p.stderr.strip())
         if kind == "Pod":
             return done("allow", None, "pod created")
         limit = timeouts.get(kind, timeouts.get("default", 120))
         while time.monotonic() - t0 < limit:
-            decided = observe.decide_workload(kube.get_json("pods", "-n", ns), kube.get_json("events", "-n", ns), rules)
-            if decided:
-                result, reason, msg = decided
-                return done(result, reason, msg)
+            pods = call("get", "pods", "-n", ns, "-o", "json")
+            events = call("get", "events", "-n", ns, "-o", "json")
+            if pods.returncode == 0 and events.returncode == 0:
+                decided = observe.decide_workload(json.loads(pods.stdout), json.loads(events.stdout), rules)
+                if decided:
+                    result, reason, msg = decided
+                    return done(result, reason, msg)
+            elif not (observe.is_transient(pods.stderr or "") or observe.is_transient(events.stderr or "")):
+                return done("error", None, ((pods.stderr or "") + (events.stderr or "")).strip())
             time.sleep(poll)
         return done("error", None, f"undecided after {limit}s")
     except Exception as exc:  # noqa: BLE001 - recorded as result "error", the run continues

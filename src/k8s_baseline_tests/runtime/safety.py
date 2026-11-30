@@ -20,7 +20,11 @@ Run = Callable[[list[str]], str]
 
 
 def default_run(argv: list[str], env: dict[str, str] | None = None) -> str:
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env)
+    """Run one check command; a failure or a timeout is a RuntimeError, so it is reported as a problem."""
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{' '.join(argv[:3])} timed out after 60s (is Docker responding?)") from None
     if proc.returncode != 0:
         raise RuntimeError(f"{' '.join(argv[:3])} failed: {proc.stderr.strip()[:300]}")
     return proc.stdout

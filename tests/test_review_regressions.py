@@ -106,7 +106,8 @@ def test_M3_run_case_waits_for_terminating_namespace(root, sample_cases, rules, 
 
 # ------------------------------------------------------------------ M-4
 
-def test_M4_exception_in_case_is_recorded_as_error(sample_cases, rules):
+def test_M4_exception_in_case_is_recorded_as_error(sample_cases, rules, monkeypatch):
+    monkeypatch.setattr(runner.time, "sleep", lambda s: None)  # a timeout is retried (v0.2 review M-1)
     kube = FakeKube(script={"kind: Pod": subprocess.TimeoutExpired(["kubectl"], 120)})
     obs = runner.run_case(kube, _case(sample_cases), "none", {"namespace_labels": {}}, {"Pod": 60}, rules, 0)
     assert obs["result"] == "error" and "TimeoutExpired" in obs["message"]

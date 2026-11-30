@@ -35,6 +35,22 @@ def classify(message: str, rules: list[ReasonRule]) -> str:
 
 ADMISSION_REASONS = frozenset({"psa", "kyverno", "gatekeeper", "other-admission"})
 
+# Failures that say nothing about the case: the API server was overloaded or not
+# reachable, or the namespace's default ServiceAccount did not exist yet (the
+# ServiceAccount admission plugin then refuses every Pod). Seen on real runs
+# (IMPL-REVIEW v0.2 M-1, m-10). They are retried; if they persist the job is "error".
+TRANSIENT_RE = re.compile(
+    r"failed to download openapi|TLS handshake timeout|connection refused|i/o timeout|"
+    r"Client\.Timeout exceeded|context deadline exceeded|Unable to connect to the server|"
+    r"the server is currently unable to handle the request|etcdserver: request timed out|"
+    r"http2: client connection lost|unable to return a response in the time allotted|"
+    r"net/http: request canceled|unexpected EOF|"
+    r'error looking up service account [^:]+: serviceaccount "default" not found')
+
+
+def is_transient(message: str) -> bool:
+    return bool(TRANSIENT_RE.search(message or ""))
+
 
 def outcome_for(message: str, rules: list[ReasonRule], *, denied: str) -> tuple[str, str]:
     """Map a failure message to (result, reason).
@@ -78,6 +94,8 @@ def decide_workload(pods: dict[str, Any], events: dict[str, Any], rules: list[Re
     if items:
         return "allow", None, f"{len(items)} pod(s) created"
     for msg in failed_create_events(events):
+        if is_transient(msg):  # the controller retries; a later event decides
+            continue
         result, reason = outcome_for(msg, rules, denied="deferred-deny")
         return result, reason, msg
     return None
