@@ -1,7 +1,7 @@
 # k8s-baseline-tests 설계 문서 (DESIGN.md)
 
-- 상태: **v0.3-rev7 (사용자용 스캐너 `kbt scan` 추가, 공개 Helm 차트 4종으로 manifests·cluster 모드 실측)**. rev7은 v0.3에서 연구 벤치마크 옆에 실사용 점검 도구를 더한 개정본이다([rev7] 표시, 설계와 실측은 §17). 연구 벤치마크의 설계와 수치는 rev6에서 바뀌지 않았다. rev6은 v0.2 구현 독립 검토를 반영한 개정본이다([rev6] 표시, 요약은 §16.6). rev5는 rev4에 v0.2 구현과 첫 실클러스터 실행 결과를 반영한 개정본이다([rev5] 표시, 요약은 §16). rev4는 v0.1 구현 독립 검토 반영본이다. 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
-- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4, 2026-11-30 rev5, 2026-11-30 rev6, 2026-12-02 rev7)
+- 상태: **v0.3-rev7.1 (사용자용 스캐너 `kbt scan` 추가, 공개 Helm 차트 4종으로 manifests·cluster 모드 실측)**. rev7.1은 v0.3 구현 독립 검토를 반영했다([rev7.1] 표시, 요약은 §17.9). rev7은 v0.3에서 연구 벤치마크 옆에 실사용 점검 도구를 더한 개정본이다([rev7] 표시, 설계와 실측은 §17). 연구 벤치마크의 설계와 수치는 rev6에서 바뀌지 않았다. rev6은 v0.2 구현 독립 검토를 반영한 개정본이다([rev6] 표시, 요약은 §16.6). rev5는 rev4에 v0.2 구현과 첫 실클러스터 실행 결과를 반영한 개정본이다([rev5] 표시, 요약은 §16). rev4는 v0.1 구현 독립 검토 반영본이다. 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
+- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4, 2026-11-30 rev5, 2026-11-30 rev6, 2026-12-02 rev7, 2026-12-02 rev7.1)
 - 라이선스: MIT (본 저장소의 코드와 문서. 외부 도구, 표준 문서, 차트는 각자의 라이선스를 따른다. §4 참조)
 
 > **사실 확인 표기 규칙**
@@ -936,25 +936,26 @@ v0.2까지는 합성 케이스로 정적 검사와 런타임 집행을 비교하
 - **PSS 19개**는 참조 평가기의 통제마다 규칙 하나다. 이 평가기는 연구 벤치마크에서 PSA 실제 판정과 1,104/1,104 일치했다(§16.2). hostNetwork일 때 containerPort가 hostPort로 채워지는 API 기본값 처리도 그대로 반영한다. restricted 변형(seccomp, capabilities, procMount)은 baseline 통제가 이미 적은 내용을 빼고 남는 것만 보고한다.
 - **심각도**는 노드 장악으로 바로 이어지는 것(privileged, HostProcess, 전체 와일드카드 ClusterRole, 익명 바인딩)을 critical, 호스트 자원·권한 상승·비밀 읽기를 high, 격리·강화 누락을 medium, 다층 방어 항목을 low로 둔다. 네임스페이스 범위 Role은 같은 규칙에서 한 단계 낮춘다.
 - **소유 관계**: 컨트롤러가 만든 Pod·ReplicaSet·Job은 소유자로 한 번만 본다(클러스터 모드에서 같은 문제가 여러 번 나오지 않게).
-- **시스템 객체**: `kube-system`·`kube-public`·`kube-node-lease`와 bootstrap RBAC는 기본으로 건너뛰되, 참조 해석(바인딩, ServiceAccount)에는 쓴다.
+- **시스템 객체**: `kube-system`·`kube-public`·`kube-node-lease`와 기본 RBAC는 기본으로 건너뛰되, 참조 해석(바인딩, ServiceAccount)에는 쓰고 건너뛴 수를 터미널 요약에도 적는다. [rev7.1] 기본 RBAC는 kind v1.37에서 수집한 **정확한 이름 목록**(`scan/defaults.py`, ClusterRole 75·ClusterRoleBinding 62)으로만 정한다. 처음에는 `system:`·`kubeadm:` 접두어와 bootstrapping 레이블로 정했는데, 둘 다 RBAC를 만들 수 있는 사람이 붙일 수 있어 위장 객체가 PASS로 숨었다(IMPL-REVIEW v0.3 M-1).
 - **리소스**: 메모리 limit과 CPU·메모리 request만 본다. request가 없으면 limit이 request가 되는 기본값 처리와 네임스페이스 LimitRange 기본값을 반영한다. CPU limit은 권장이 갈려 넣지 않았다.
 - **NetworkPolicy**: (a) 워크로드가 있는데 정책이 없는 네임스페이스, (b) 정책은 있지만 어떤 Ingress 정책의 podSelector도 Pod 템플릿 레이블을 고르지 않는 워크로드. (b)는 실사용 검증에서 argo-cd 차트(정책이 일부 컴포넌트만 선택)를 Polaris·Kubescape는 잡고 kbt는 못 잡은 데서 추가했다. 선택 판정은 연구용 NetworkPolicy 평가기의 `selector_matches`를 쓴다. hostNetwork Pod는 NetworkPolicy 대상이 아니므로 뺀다.
-- **RBAC**: 역할의 규칙 항목마다 본다. `*`가 verbs나 resources에 있으면 와일드카드 하나로 보고하고, 그 항목이 함축하는 좁은 위험(Secrets 읽기, nodes/proxy 등)을 `implies:`로 적는다. resourceNames로 좁힌 Secrets·impersonate·토큰 생성은 권장 수정 방식이므로 finding을 내지 않는다. 역할마다 바인딩된 주체를 함께 적는다. 여러 바인딩을 합친 실효 권한과 경로 분석은 하지 않는다.
+- **RBAC**: 역할의 규칙 항목마다 본다. `*`가 verbs나 resources에 있으면 와일드카드 하나로 보고하고, 그 항목이 함축하는 좁은 위험(Secrets 읽기, nodes/proxy 등)을 `implies:`로 적는다. resourceNames로 좁힌 Secrets 읽기는 권장 수정 방식이므로 finding을 내지 않는다. [rev7.1] 좁힌 impersonate·토큰 생성은 그 대상으로의 권한 상승이라 한 단계 낮춰 보고한다(m-5). 역할마다 바인딩된 주체를 함께 적는다. 바인딩 주체는 익명·전체 사용자·전체 서비스어카운트(`system:serviceaccounts`)·네임스페이스 서비스어카운트 그룹·서비스어카운트(`system:serviceaccount:*` 사용자 포함)·내장 시스템 주체·일반 주체로 나눈다. cluster-admin이나 `*/*/*` 역할을 내장 시스템 주체가 아닌 주체에 묶으면 보고하고(그룹이면 critical), 이 검사는 기본 바인딩에도 적용해 주체가 추가된 기본 바인딩을 잡는다. 여러 바인딩을 합친 실효 권한과 경로 분석은 하지 않는다.
 - **서비스어카운트 토큰**: Pod의 `automountServiceAccountToken`, 없으면 ServiceAccount의 값을 본다. 입력에 ServiceAccount가 없으면 기본값(마운트함)으로 보고 그렇게 적는다.
 
 ### 17.4 클러스터 모드의 안전성
 
 - 모든 kubectl 호출은 `ReadOnlyKubectl.run`을 거치고, 인자에서 플래그와 그 값을 뺀 첫 단어가 `get`·`version`·`api-resources`이거나 `config view|current-context|get-contexts`·`auth can-i`일 때만 프로세스를 띄운다. 그 밖의 동사, kubectl 플러그인(첫 단어가 플러그인 이름), `--watch`·`--raw`·`--as*`·`--edit`는 거부한다.
 - 읽는 리소스는 16종이고 Secret·ConfigMap은 없다. 이 16종에 get/list만 준 역할(`examples/kbt-scan-reader-rbac.yaml`)로 cluster-admin과 같은 finding이 나오는지 실측으로 확인했다(§17.7).
-- 목록 조회가 Forbidden이면 그 리소스를 coverage의 `not_readable`로 남기고 계속한다. 전부 거부면 종료 코드 3과 함께 `-n`을 안내한다(네임스페이스 한정 권한은 `--all-namespaces` 목록이 거부되므로).
-- 탐침은 쓰기가 필요한 유일한 기능이다. `kbt-probe-<8 hex>` 이름 패턴과 대상 네임스페이스를 `ProbeKubectl`이 매 호출 전에 확인하고, Namespace·Pod·NetworkPolicy 외 종류는 만들지 않는다. PSA 점검은 `create --dry-run=server`로 한다. 어드미션은 실제 생성과 똑같이 돌지만 privileged 컨테이너가 사용자 클러스터에서 실제로 뜨지 않는다. NetworkPolicy 점검만 restricted를 지키는 Pod 2개를 실제로 띄운다. 정리는 `finally`에서 네임스페이스를 지우고 `get`이 NotFound가 될 때까지 기다린다.
+- [rev7.1] `--context`가 없으면 kubeconfig에서 해석해 화면에 보여 준 context를 이후 모든 호출에 고정한다(m-3).
+- 목록 조회가 Forbidden이면 그 리소스를 coverage의 `not_readable`로 남기고 계속한다. [rev7.1] 이때 결과는 `INCOMPLETE`로 표시하고 JSON `incomplete`에 종류를 적으며, `--fail-on-incomplete`면 종료 코드 3이다(m-6). 전부 거부면 종료 코드 3과 함께 `-n`을 안내한다(네임스페이스 한정 권한은 `--all-namespaces` 목록이 거부되므로).
+- 탐침은 쓰기가 필요한 유일한 기능이다. `kbt-probe-<8 hex>` 이름 패턴과 대상 네임스페이스를 `ProbeKubectl`이 매 호출 전에 확인하고, Namespace·Pod·NetworkPolicy 외 종류는 만들지 않는다. PSA 점검은 `create --dry-run=server`로 한다. 어드미션은 실제 생성과 똑같이 돌지만 privileged 컨테이너가 사용자 클러스터에서 실제로 뜨지 않는다. NetworkPolicy 점검만 restricted를 지키는 Pod 2개를 실제로 띄운다. 정리는 `finally`에서 네임스페이스를 지우고 `get`이 NotFound가 될 때까지 기다린다. [rev7.1] enforce 레이블은 붙인 뒤 다시 읽어 확인하고, 붙지 않았으면 PSA 판정을 `inconclusive`로 둔다. 레이블 권한이 없는 자격 증명에서 PSA가 정상인데도 critical을 내던 문제(M-2)를 막기 위해서다. kubectl 시간 초과도 그 점검만 `inconclusive`로 만든다(m-4).
 
 ### 17.5 출력 계약
 
 - JSON은 `schemaVersion: 1`이고 `scan/scan-result.schema.json`으로 테스트에서 검증한다. 필드를 지우거나 의미를 바꾸면 `schemaVersion`을 올린다.
 - SARIF는 규칙 전체를 `tool.driver.rules`에 넣고 결과마다 `ruleIndex`, 파일·줄(manifests 모드), 논리 위치(객체 이름), `partialFingerprints`(규칙·종류·네임스페이스·이름 해시)를 둔다. 심각도는 `security-severity`(critical 9.5, high 8.0, medium 5.5, low 3.0)와 `level`(critical·high는 error, medium은 warning, 나머지 note)로 옮긴다. 예외로 가린 결과는 지우지 않고 `suppressions`에 이유를 넣는다.
-- 종료 코드: 0 통과, 1 `--fail-on` 이상 finding, 2 입력·사용법 오류, 3 클러스터 접근 오류. argparse 오류도 2다.
-- HTML·Markdown은 매니페스트에서 온 문자열을 모두 이스케이프한다. 객체 이름은 공격자가 정할 수 있는 입력이기 때문이다.
+- 종료 코드: 0 통과, 1 `--fail-on` 이상 finding, 2 입력·사용법 오류(쓸 수 없는 출력 경로 포함, m-4), 3 클러스터 접근 오류 또는 `--fail-on-incomplete`의 부분 조회. argparse 오류도 2다. [rev7.1] JSON `result`는 `--fail-on none`이면 `not-evaluated`다(m-2).
+- HTML·Markdown은 매니페스트에서 온 문자열을 모두 이스케이프한다. 객체 이름과 이미지 문자열은 공격자가 정할 수 있는 입력이기 때문이다. [rev7.1] Markdown은 처음에 `|`만 처리해 raw HTML이 그대로 들어갔다(m-1). 지금은 `& < > | ` [ ]`를 HTML 엔티티로 바꾼다.
 
 ### 17.6 실사용 검증 설계
 
@@ -966,8 +967,8 @@ v0.2까지는 합성 케이스로 정적 검사와 런타임 집행을 비교하
 
 ### 17.7 실측 결과
 
-- manifests(차트 4종 렌더링 8.5 MB·262 문서): 0.5초, critical 1·high 13·medium 36·low 60. kube-prometheus-stack CRD의 `=` 값에서 로더가 실패해 고쳤다(§17.2).
-- cluster(kind에 같은 차트 설치, 객체 373개): 0.5초, critical 1·high 13·medium 41·low 55. 최소 권한 SA와 cluster-admin의 finding 집합이 같았다. 네임스페이스 한정 SA는 `-n` 없이는 종료 코드 3과 안내, `-n`으로는 Coverage에 못 읽은 RBAC 4종을 적고 스캔했다. 탐침은 psa-default admitted, psa-enforce rejected-by-pod-security, netpol enforced였고 네임스페이스가 사라진 것을 확인했다.
+- manifests(차트 4종 렌더링 8.5 MB·262 문서): 0.5–1.3초, critical 1·high 14·medium 36·low 60(rev7.1 수치). kube-prometheus-stack CRD의 `=` 값에서 로더가 실패해 고쳤다(§17.2).
+- cluster(kind에 같은 차트 설치, 객체 371개): 0.5초, critical 1·high 14·medium 39·low 52(rev7.1 수치). 최소 권한 SA와 cluster-admin의 finding 집합이 같았다. 네임스페이스 한정 SA는 `-n` 없이는 종료 코드 3과 안내, `-n`으로는 Coverage에 못 읽은 RBAC 4종을 적고 스캔했다. 탐침은 psa-default admitted, psa-enforce rejected-by-pod-security, netpol enforced였고 네임스페이스가 사라진 것을 확인했다.
 - manifests에만 Helm hook Job 5개와 테스트 Pod가, cluster에만 오퍼레이터가 만든 StatefulSet 2개와 네임스페이스 레이블 finding이 있다. 두 모드는 서로를 대신하지 않는다.
 - 도구 비교: 워크로드·NetworkPolicy 범주는 Polaris 기본 예외를 끄면(`--disallow-config-exemptions`) kbt와 완전히 일치하고 Kubescape와도 일치했다. 남은 차이의 원인(hostPort 기본값, resourceNames, Kubescape의 runAsGroup 요구, Polaris의 `rules: null` 판정, 완료된 Job과 CR 소유 객체의 범위)은 docs/realworld-validation.md §5.3에 있다. 비교 중 kbt가 놓친 경우(일부 워크로드만 고르는 NetworkPolicy)는 규칙 `KBT-NETPOL-POD-UNSELECTED`로 고쳤고, kind의 `kubeadm:cluster-admins` 오탐은 시스템 객체로 분류했다.
 - kube-bench는 노드 설정 점검이고, 겹치는 섹션 5 34개가 모두 수동(WARN)이라 finding 단위 비교 항목이 없다.
@@ -981,3 +982,21 @@ v0.2까지는 합성 케이스로 정적 검사와 런타임 집행을 비교하
 - 컨테이너 이미지의 레지스트리 배포(빌드 정의만 있음). CI의 실사용 검증 job은 수동 실행이며 실행 기록이 없다.
 - 공개 차트 20–50개 코퍼스(4개로 기능 검증만 함).
 
+### 17.9 v0.3 구현 독립 검토 반영 [rev7.1]
+
+검토 판정은 조건부 승인(blocker 0, major 2, minor 8)이었다. 모두 반영했고, 지적마다 수정 전 코드(`7bd80ea`)에서 실패하고 수정 후 통과하는 회귀 테스트가 `tests/test_scan.py`에 있다.
+
+| ID | 내용 | 반영 |
+|---|---|---|
+| M-1 | `system:` 이름이면 무엇이든 표시 없이 건너뜀, cluster-admin을 SA 그룹·SA 사용자에게 준 바인딩을 놓침 | 기본 RBAC를 정확한 이름 목록으로 판단, 주체 분류, `*/*/*` 바인딩 포함, 기본 바인딩도 검사, 터미널에 건너뛴 수 표시 (§17.3) |
+| M-2 | 레이블 실패를 무시해 PSA 정상 클러스터에서 critical 오탐 | 레이블을 다시 읽어 확인, 실패면 `inconclusive` (§17.4) |
+| m-1 | Markdown에 raw HTML | 엔티티 이스케이프 (§17.5) |
+| m-2 | `--fail-on none`인데 JSON `result: pass` | `not-evaluated` |
+| m-3 | 보여 준 context와 이후 호출 context가 다를 수 있음 | 해석한 context 고정 |
+| m-4 | 출력 쓰기 실패·탐침 시간 초과가 traceback, rc 1 | 출력 오류는 rc 2, 시간 초과는 `inconclusive` |
+| m-5 | resourceNames로 좁힌 impersonate·토큰 생성 미보고 | 한 단계 낮춰 보고 |
+| m-6 | 일부 리소스를 못 읽어도 PASS | `INCOMPLETE` 표시, `incomplete` 필드, `--fail-on-incomplete` |
+| m-7 | SECURITY 허용 동사 목록, README CI 예시 태그, 성능 수치의 부하 의존 | 문서 수정, 액션 SHA 고정, §6.2에 부하 문구 |
+| m-8 | 위 경우의 테스트 없음 | 회귀 테스트 13개 |
+
+M-1 수정으로 실사용 검증의 수치가 바뀌었다(cluster-admin 상당 바인딩이 argo-cd에서 잡혀 Kubescape와 일치). 갱신한 값은 docs/realworld-validation.md에 있다.

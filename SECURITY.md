@@ -22,8 +22,9 @@ Only the latest release (currently 0.3.x) receives fixes.
 
 In scope, for example:
 - `kbt scan cluster` performing any write, or reading anything beyond the documented resource
-  types (it must only call `kubectl get` / `version` / `config view`, and never read Secrets or
-  ConfigMaps);
+  types. Without `--probe` it may only call `kubectl get`, `version`, `api-resources`,
+  `config view|current-context|get-contexts` and `auth can-i` (a real scan uses `get`, `version`
+  and `config view`), and it must never read Secrets or ConfigMaps;
 - `kbt scan cluster --probe` writing outside its own `kbt-probe-*` namespace or leaving objects
   behind after a normal run;
 - report output (HTML/Markdown/SARIF) that lets content from scanned manifests inject markup or

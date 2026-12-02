@@ -1,6 +1,6 @@
 # k8s-baseline-tests
 
-> **상태: v0.3.0.** 내 매니페스트와 클러스터를 바로 점검하는 `kbt scan`을 추가했습니다. 공개 Helm 차트 4종을 로컬 kind에 설치해 manifests·cluster 두 모드로 끝까지 돌렸고, 같은 대상에서 Polaris·Kubescape·kube-bench와 결과를 비교했습니다([docs/realworld-validation.md](docs/realworld-validation.md)). 연구용 벤치마크(PSS 정적 검사 vs PSA, NetworkPolicy vs CNI)는 그대로 있습니다. 바뀐 점은 [CHANGELOG.md](CHANGELOG.md), 설계는 [DESIGN.md](DESIGN.md)(v0.3-rev7, 스캐너는 §17)에 있습니다.
+> **상태: v0.3.0.** 내 매니페스트와 클러스터를 바로 점검하는 `kbt scan`을 추가했습니다. 공개 Helm 차트 4종을 로컬 kind에 설치해 manifests·cluster 두 모드로 끝까지 돌렸고, 같은 대상에서 Polaris·Kubescape·kube-bench와 결과를 비교했습니다([docs/realworld-validation.md](docs/realworld-validation.md)). 연구용 벤치마크(PSS 정적 검사 vs PSA, NetworkPolicy vs CNI)는 그대로 있습니다. 바뀐 점은 [CHANGELOG.md](CHANGELOG.md), 설계는 [DESIGN.md](DESIGN.md)(v0.3-rev7.1, 스캐너는 §17, 독립 검토 반영은 §17.9)에 있습니다.
 
 이 저장소는 두 가지를 제공합니다.
 
@@ -30,16 +30,16 @@ kbt scan manifests ./k8s/ --out-dir kbt-report
 kbt scan cluster --context my-context --out-dir kbt-cluster-report
 ```
 
-저장소의 예시로 먼저 보려면(clone한 경우) `kbt scan manifests examples/insecure-app.yaml`(일부러 취약하게 만든 앱, 17건)과 `kbt scan manifests examples/hardened-app.yaml`(같은 앱을 고친 것, 0건)을 비교해 보세요. 실제 출력의 앞부분입니다.
+저장소의 예시로 먼저 보려면(clone한 경우) `kbt scan manifests examples/insecure-app.yaml`(일부러 취약하게 만든 앱, 18건)과 `kbt scan manifests examples/hardened-app.yaml`(같은 앱을 고친 것, 0건)을 비교해 보세요. 실제 출력의 앞부분입니다.
 
 ```
 kbt 0.3.0 scan: manifests examples/insecure-app.yaml (1 file(s), 5 document(s), 5 object(s))
-profile restricted; fail on high; critical 2, high 3, medium 7, low 5, info 0; suppressed 0
+profile restricted; fail on high; critical 2, high 4, medium 7, low 5, info 0; suppressed 0
 CRITICAL KBT-PSS-PRIVILEGED               Deployment/shop/web  Privileged container: container web privileged
 CRITICAL KBT-RBAC-WILDCARD                ClusterRole/web-reader  RBAC rule uses wildcards: ClusterRole web-reader
 HIGH     KBT-PSS-HOST-NAMESPACES          Deployment/shop/web  Host namespaces shared: hostNetwork=true
 ...
-result: FAIL (5 finding(s) at or above high)
+result: FAIL (6 active finding(s) at or above high)
 ```
 
 ### 무엇을 점검하나
@@ -52,13 +52,14 @@ result: FAIL (5 finding(s) at or above high)
 | 네임스페이스 | Pod Security `enforce` 레이블 없음, `privileged`로 둠 | medium, low |
 | NetworkPolicy | 워크로드가 있는데 정책이 하나도 없는 네임스페이스, 정책은 있지만 어느 Ingress 정책에도 선택되지 않는 워크로드 | medium |
 | 서비스어카운트 | 토큰 자동 마운트(파드와 ServiceAccount 설정을 함께 봄, 바인딩된 역할을 같이 표시) | low |
-| RBAC | 와일드카드, escalate/bind, impersonate, Secrets 읽기, nodes/proxy, pods/exec·attach, 토큰 생성, 익명·전체 사용자 바인딩, cluster-admin 바인딩 | critical–medium |
+| RBAC | 와일드카드, escalate/bind, impersonate, Secrets 읽기, nodes/proxy, pods/exec·attach, 토큰 생성, 익명·전체 사용자·전체 서비스어카운트(`system:serviceaccounts`) 바인딩, cluster-admin 또는 `*/*/*` 역할 바인딩(서비스어카운트 그룹이면 critical) | critical–low |
 | 이미지 | `latest`·태그 없음, digest 미고정 | medium, low |
 | 리소스·강화 | 메모리 limit 없음, CPU·메모리 request 없음(LimitRange 기본값과 limit→request 기본값 처리 반영), 쓰기 가능한 루트 파일시스템 | medium, low |
 | 런타임 탐침 (`--probe`) | PSA가 실제로 거부하는지, 레이블 없는 네임스페이스의 기본 수준, CNI가 NetworkPolicy를 집행하는지 | critical–medium |
 
 - `--profile baseline`이면 restricted 규칙을 끕니다(기본 `restricted`). `--disable KBT-IMG-NO-DIGEST`처럼 규칙을 끌 수 있습니다(glob 가능).
-- `kube-system`, `kube-public`, `kube-node-lease`의 객체와 Kubernetes 기본 RBAC(`kubernetes.io/bootstrapping=rbac-defaults`, `system:` 접두어)는 기본으로 건너뛰고 건너뛴 수를 보고합니다. `--include-system`으로 포함합니다.
+- `kube-system`, `kube-public`, `kube-node-lease`의 객체와 Kubernetes 기본 RBAC는 기본으로 건너뛰고, 건너뛴 수를 터미널 요약 둘째 줄과 보고서에 적습니다. `--include-system`으로 포함합니다. 기본 RBAC는 **정확한 이름 목록**(kind v1.37의 API 서버·kubeadm 기본 ClusterRole 75개·ClusterRoleBinding 62개, [`scan/defaults.py`](src/k8s_baseline_tests/scan/defaults.py))으로만 판단합니다. `system:` 접두어나 bootstrapping 레이블은 누구나 붙일 수 있으므로 믿지 않습니다. cluster-admin(또는 `*/*/*`) 바인딩 검사는 기본 바인딩에도 적용해, 기본 바인딩에 주체가 추가된 경우도 잡습니다. 다른 Kubernetes 버전의 기본 객체가 목록에 없으면 일반 객체처럼 점검합니다(숨기지는 않음).
+- `resourceNames`로 좁힌 Secret 읽기는 권장 수정 형태라 보고하지 않습니다. 특정 이름으로 좁힌 impersonate·토큰 발급은 그 대상(예: `system:masters`)으로의 권한 상승이므로 한 단계 낮은 심각도로 보고합니다.
 - 컨트롤러가 만든 Pod·ReplicaSet·Job은 소유자(Deployment 등)로 한 번만 봅니다.
 - CPU limit은 일부러 점검하지 않습니다(스로틀링 부작용 때문에 권장이 갈립니다).
 
@@ -73,9 +74,9 @@ result: FAIL (5 finding(s) at or above high)
 
 | 옵션 | 결과 |
 |---|---|
-| (기본) `--format text` | 터미널 요약: 심각도별 건수, finding 50개까지, PASS/FAIL |
+| (기본) `--format text` | 터미널 요약: 심각도별 건수, 건너뛴 시스템 객체 수, finding 50개까지, PASS/FAIL(목록을 못 읽은 리소스가 있으면 `INCOMPLETE` 표시) |
 | `--format md` / `html` | 사람이 읽는 보고서. HTML은 외부 리소스 없는 단일 파일(다크 모드 지원) |
-| `--format json` | 기계용. 스키마: [`src/k8s_baseline_tests/scan/scan-result.schema.json`](src/k8s_baseline_tests/scan/scan-result.schema.json) |
+| `--format json` | 기계용. `result`는 `pass`/`fail`, `--fail-on none`이면 `not-evaluated`. 못 읽은 리소스는 `incomplete`. 스키마: [`src/k8s_baseline_tests/scan/scan-result.schema.json`](src/k8s_baseline_tests/scan/scan-result.schema.json) |
 | `--format sarif` | SARIF 2.1.0. 매니페스트 모드는 파일·줄 위치가 들어가 GitHub code scanning에 올릴 수 있습니다 |
 | `-o FILE` / `--out-dir DIR` | 파일로 쓰기 / 네 형식을 한 번에 쓰기 |
 
@@ -83,8 +84,8 @@ result: FAIL (5 finding(s) at or above high)
 |---|---|
 | 0 | `--fail-on`(기본 `high`) 이상인 활성 finding 없음 |
 | 1 | `--fail-on` 이상인 활성 finding 있음 |
-| 2 | 입력·사용법 오류(경로 없음, 잘못된 YAML, 객체가 하나도 없는 입력, 잘못된 예외 파일, `--probe` 확인 없음) |
-| 3 | 클러스터 접근 오류(kubectl 없음, context 없음, API 서버 연결 실패, 모든 목록 조회 거부) |
+| 2 | 입력·사용법 오류(경로 없음, 잘못된 YAML, 객체가 하나도 없는 입력, 잘못된 예외 파일, 쓸 수 없는 출력 경로, `--probe` 확인 없음) |
+| 3 | 클러스터 접근 오류(kubectl 없음, context 없음, API 서버 연결 실패, 모든 목록 조회 거부), 또는 `--fail-on-incomplete`일 때 일부 리소스를 못 읽음 |
 
 `--fail-on none`이면 finding이 있어도 0입니다(오류는 그대로 2·3).
 
@@ -107,10 +108,10 @@ exceptions:
 ### 클러스터 모드의 안전장치
 
 - kbt는 Python 클라이언트가 아니라 **사용자의 `kubectl`**을 부릅니다. kubeconfig의 인증 방식(exec 플러그인, OIDC, 클라우드 도우미)이 그대로 동작합니다. `--kubeconfig`, `--context`, `--kubectl`로 지정합니다.
-- 실행 전에 대상 context, 서버 주소, 사용자를 stderr에 출력합니다. `--context`를 주지 않으면 현재 context를 쓰고 그 이름을 출력합니다.
+- 실행 전에 대상 context, 서버 주소, 사용자를 stderr에 출력합니다. `--context`를 주지 않으면 현재 context를 쓰고 그 이름을 출력하며, 이후 모든 호출을 그 context로 고정합니다(실행 중에 다른 터미널에서 context를 바꿔도 대상이 바뀌지 않음).
 - 모든 kubectl 호출은 코드의 가드를 거칩니다. `get`, `version`, `api-resources`, `config view`, `auth can-i` 외의 동사, kubectl 플러그인, `--watch`, `--raw`, `--as`는 프로세스를 띄우기 전에 거부합니다(`tests/test_scan.py`).
 - 읽는 리소스: namespaces, pods, deployments, statefulsets, daemonsets, replicasets, replicationcontrollers, jobs, cronjobs, serviceaccounts, networkpolicies, limitranges, roles, rolebindings, clusterroles, clusterrolebindings. **Secret과 ConfigMap은 읽지 않습니다.** 이 권한만 가진 최소 권한 역할은 [examples/kbt-scan-reader-rbac.yaml](examples/kbt-scan-reader-rbac.yaml)에 있고, kind에서 이 권한으로 cluster-admin과 같은 결과가 나오는 것을 확인했습니다.
-- 권한이 없는 리소스는 실패로 끝내지 않고 보고서의 "Coverage"에 "not readable"로 적고 계속합니다. 일부 네임스페이스만 읽을 수 있으면 `-n <ns>`(반복 가능)를 줍니다. 목록 조회가 모두 거부되면 그 방법을 안내하고 종료 코드 3으로 끝냅니다.
+- 권한이 없는 리소스는 실패로 끝내지 않고 보고서의 "Coverage"에 "not readable"로 적고 계속합니다. 이때 결과 줄에 `INCOMPLETE`가 붙고, CI에서 부분 결과로 통과하면 안 되면 `--fail-on-incomplete`(종료 코드 3)를 줍니다. 일부 네임스페이스만 읽을 수 있으면 `-n <ns>`(반복 가능)를 줍니다. 목록 조회가 모두 거부되면 그 방법을 안내하고 종료 코드 3으로 끝냅니다.
 - 큰 클러스터는 API 호출을 `--chunk-size`(기본 500) 단위로 나눠 받습니다. 측정값은 [실사용 검증](#실사용-검증)에 있습니다.
 
 ### 런타임 탐침 (`--probe`, 클러스터에 씀)
@@ -122,26 +123,26 @@ kbt scan probe-cleanup --context my-context --yes      # 중단돼 남은 kbt-pr
 ```
 
 - `kbt-probe-<8자리 hex>` 네임스페이스 하나를 만들고(레이블 `app.kubernetes.io/managed-by=kbt-probe`), 그 안에서만 씁니다. 다른 네임스페이스의 객체나 Namespace·Pod·NetworkPolicy가 아닌 종류는 코드에서 거부합니다.
-- 점검 세 가지: ① 레이블 없는 네임스페이스에 privileged Pod가 허용되는지(클러스터 기본 수준), ② `enforce=restricted`를 붙이면 거부되는지(PSA가 실제로 동작하는지), ③ 서버·클라이언트 Pod(agnhost, digest 고정, restricted 준수) 사이 연결이 deny-all Ingress 정책 뒤에 막히는지(CNI의 NetworkPolicy 집행). ①②는 `--dry-run=server`라 privileged 컨테이너는 실제로 뜨지 않습니다.
+- 점검 세 가지: ① 레이블 없는 네임스페이스에 privileged Pod가 허용되는지(클러스터 기본 수준), ② `enforce=restricted`를 붙이면 거부되는지(PSA가 실제로 동작하는지), ③ 서버·클라이언트 Pod(agnhost, digest 고정, restricted 준수) 사이 연결이 deny-all Ingress 정책 뒤에 막히는지(CNI의 NetworkPolicy 집행). ①②는 `--dry-run=server`라 privileged 컨테이너는 실제로 뜨지 않습니다. ②는 레이블이 실제로 붙은 것을 다시 읽어 확인한 뒤에만 판정하고, 레이블을 붙일 권한이 없으면 `inconclusive`로 적습니다(PSA 고장으로 판정하지 않음). kubectl 시간 초과도 그 점검만 `inconclusive`가 됩니다.
 - 끝나면(오류·Ctrl-C 포함) 네임스페이스를 지우고 실제로 사라질 때까지 기다립니다. 지우지 못하면 경고와 정리 명령을 알려 줍니다. 이미지(`registry.k8s.io/e2e-test-images/agnhost`)를 받을 수 없는 환경에서는 `--probe-image`로 바꿉니다.
 - **검증 범위**: 탐침과 클러스터 모드는 로컬 kind(kindnet)에서만 실행해 봤습니다. 실제 클라우드 계정이나 원격·운영 클러스터에서는 검증하지 않았습니다.
 
 ### CI에서 쓰기 (GitHub Actions 예)
 
 ```yaml
-- uses: astral-sh/setup-uv@v6
+- uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
 - name: kbt scan
   run: |
     uv tool install git+https://github.com/ch015/k8s-baseline-tests
     helm template app ./charts/app > rendered.yaml
     kbt scan manifests rendered.yaml --format sarif -o kbt.sarif --fail-on high
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6  # v3
   if: always()
   with:
     sarif_file: kbt.sarif
 ```
 
-SARIF의 위치는 넘긴 파일 경로와 줄입니다(표준입력으로 넣으면 위치가 비어 코드 스캐닝에서 파일로 연결되지 않습니다). 재현성을 위해 `git+...@<커밋>`으로 고정하는 것을 권합니다. 이 워크플로 예시 자체는 돌려 보지 않았습니다. `kbt scan`의 종료 코드, SARIF 생성, `uv tool install`로 설치한 CLI 실행은 이 저장소 CI의 `test` job에 넣었고, 같은 명령을 로컬의 새 clone에서 실행해 확인했습니다.
+SARIF의 위치는 넘긴 파일 경로와 줄입니다(표준입력으로 넣으면 위치가 비어 코드 스캐닝에서 파일로 연결되지 않습니다). 액션은 태그가 아니라 커밋 SHA로 고정했습니다(이 저장소 CI와 같은 방식, 2026-12-02에 GitHub API로 확인). kbt도 재현성을 위해 `git+...@<커밋>`으로 고정하는 것을 권합니다. 이 워크플로 예시 자체는 돌려 보지 않았습니다. `kbt scan`의 종료 코드, SARIF 생성, `uv tool install`로 설치한 CLI 실행은 이 저장소 CI의 `test` job에 넣었고, 같은 명령을 로컬의 새 clone에서 실행해 확인했습니다.
 
 ### 컨테이너 이미지 (선택)
 
@@ -156,20 +157,22 @@ docker run --rm -i kbt:0.3.0 scan manifests - < rendered.yaml
 
 공개 Helm 차트 4종(ingress-nginx 4.15.1, kube-prometheus-stack 94.4.0, argo-cd 10.20.4, cert-manager v1.21.3, 버전·digest 고정)을 렌더링해 manifests 모드로, 로컬 kind(v1.37.0, kindnet)에 설치해 cluster 모드로 끝까지 돌렸습니다. 같은 대상에 Polaris v10.2.7, Kubescape v4.0.21(오프라인 규칙)을 돌려 비교했고 kube-bench v0.17.0도 노드에서 실행했습니다. 대상·버전·명령·출력 일부·비교 표는 **[docs/realworld-validation.md](docs/realworld-validation.md)**에 있고, `scripts/realworld/run.py`로 다시 돌릴 수 있습니다.
 
-- **manifests**: 8.5 MB·262 문서를 약 0.5초에 스캔, critical 1(argo-cd의 `*/*/*` ClusterRole), high 13, medium 36, low 60.
-- **cluster**: 객체 373개를 0.5초에 스캔. get/list만 가진 최소 권한 SA로 돌려도 cluster-admin과 finding이 같았고, 네임스페이스 하나만 읽을 수 있는 SA는 `-n`으로 스캔되며 못 읽은 RBAC 종류를 보고서에 적었습니다. `--probe`는 PSA 집행과 kindnet의 NetworkPolicy 집행을 확인하고 네임스페이스를 지웠습니다.
-- **큰 클러스터**: 객체 4,928개 1.1–1.3초, 22,578개 14–15초(RSS 0.6 GB). 같은 클러스터에서 Polaris는 6.8초, 102초.
+- **manifests**: 8.5 MB·262 문서를 약 0.5–1.3초에 스캔, critical 1(argo-cd의 `*/*/*` ClusterRole), high 14, medium 36, low 60.
+- **cluster**: 객체 371개를 0.5초에 스캔. get/list만 가진 최소 권한 SA로 돌려도 cluster-admin과 finding이 같았고, 네임스페이스 하나만 읽을 수 있는 SA는 `-n`으로 스캔되며 못 읽은 RBAC 종류를 보고서에 적었습니다. `--probe`는 PSA 집행과 kindnet의 NetworkPolicy 집행을 확인하고 네임스페이스를 지웠습니다.
+- **큰 클러스터**: 객체 4,928개 1.1–1.5초, 22,578개 14–15초(RSS 0.6 GB). 같은 클러스터에서 Polaris는 6.8–13.7초, 102초. 시간은 호스트 부하에 따라 달라집니다.
 - **비교**: 워크로드 범주(limit, request, SA 토큰, hostPath 등)와 NetworkPolicy 범주는 Polaris의 기본 예외를 끄면 manifests 모드에서 kbt와 완전히 일치했고, Kubescape와도 일치했습니다. 남은 차이는 원인을 확인했습니다. kbt는 hostNetwork에 따른 hostPort 기본값(PSA와 같은 판정)을 반영하고, `resourceNames`로 좁힌 Secret 접근은 보고하지 않습니다. Kubescape는 `runAsGroup`까지 요구합니다. Polaris는 `rules: null`인 Role을 와일드카드로 판정합니다(오탐으로 판단). kube-bench는 노드 설정 점검이고, 겹치는 정책 섹션 34개는 모두 수동 점검(WARN)이라 비교할 자동 판정이 없었습니다.
+- **독립 검토에서 고친 정확성 문제**: `system:` 이름으로 위장한 RBAC와 서비스어카운트 전체에 준 cluster-admin을 놓침, 레이블 권한이 없을 때 탐침이 PSA 고장(critical)으로 오판 등 10건([DESIGN.md §17.9](DESIGN.md)).
 - **실데이터로 찾아 고친 문제 4가지**: CRD의 `=` 값 파싱 실패, 일부 파드만 고르는 NetworkPolicy를 놓침(워크로드별 규칙 추가), kubeadm 기본 바인딩 오탐, 탐침 정리 완료 전에 "정리됨"으로 적음.
 
 ## 안 되는 것 (v0.3.0)
 
 - **실제 클라우드 계정·원격·운영 클러스터에서는 실행해 보지 않았습니다.** 클러스터 모드와 탐침은 로컬 kind v1.37.0(kindnet)에서만 확인했습니다. EKS·GKE·AKS 고유 동작(예: 클라우드 IAM 매핑, 관리형 애드온)은 다루지 않습니다.
 - CRD로 만든 워크로드(Argo Rollouts, Knative 등)의 Pod 템플릿, Service·Ingress 노출, Secret 내용, 이미지 취약점(CVE), 노드·컨트롤 플레인 설정(CIS 노드 점검은 kube-bench 영역), 런타임 위협 탐지는 점검하지 않습니다.
-- RBAC는 역할 하나의 규칙만 봅니다. 여러 바인딩을 합친 **실효 권한**, 집계 역할의 확장(cluster 모드에서는 API 서버가 채운 규칙을 그대로 봄), "파드 생성 권한 → 서비스어카운트 탈취" 같은 경로 분석은 하지 않습니다. Excess Privilege Ratio(필요 이상 권한 비율)도 아직 없습니다.
+- RBAC는 역할 하나의 규칙과 바인딩 하나의 주체만 봅니다. 여러 바인딩을 합친 **실효 권한**, 집계 역할의 확장(cluster 모드에서는 API 서버가 채운 규칙을 그대로 봄), "파드 생성 권한 → 서비스어카운트 탈취" 같은 경로 분석은 하지 않습니다. Excess Privilege Ratio(필요 이상 권한 비율)도 아직 없습니다.
 - NetworkPolicy는 "정책이 있는가, 이 워크로드를 Ingress로 선택하는가"까지만 봅니다. 허용 규칙이 너무 넓은지(연구 벤치마크의 `overbroadNamespaceSelector` 같은 경우)는 판단하지 않습니다.
 - manifests 모드는 API 서버 기본값 처리 중 PSS 결과를 바꾸는 것(hostNetwork → hostPort)과 LimitRange만 반영합니다. 어드미션 웹훅의 변형(mutating)은 반영하지 않습니다.
 - 인라인 예외(어노테이션)는 지원하지 않고 예외 파일만 씁니다.
+- 기본 RBAC 이름 목록은 Kubernetes v1.37(kubeadm/kind)에서 수집했습니다. 다른 버전·배포판(EKS, GKE 등)의 기본 객체는 목록에 없어 finding으로 나올 수 있고, 그럴 때는 예외 파일로 정리합니다.
 - 컨테이너 이미지는 빌드 정의만 있고 레지스트리에 올린 이미지는 없습니다.
 - 연구 벤치마크 쪽 미구현 항목은 아래 [범위](#범위-v03)에 있습니다.
 

@@ -49,6 +49,19 @@ before 1.0 a minor version may change command-line flags and output formats.
   unless `--allow-empty`. Objects defined more than once in the input are warned.
 - Reports said "PASS" under `--fail-on none`.
 
+### Changed after the independent v0.3 review (before release)
+- RBAC defaults are recognised by exact name (captured from Kubernetes v1.37/kubeadm), no longer by a
+  `system:` prefix or the bootstrapping label; the terminal summary shows how many objects were skipped.
+- cluster-admin, or any `*/*/*` role, bound to a service account, `system:serviceaccount:*` user or
+  `system:serviceaccounts[:ns]` group is reported (critical for groups), also on modified default
+  bindings; `system:serviceaccounts` is reported by `KBT-RBAC-ANONYMOUS-BINDING` (high).
+- Impersonation and token creation narrowed with `resourceNames` are reported one severity lower.
+- `--probe` reports PSA enforcement as inconclusive when it could not label its namespace, and kubectl
+  timeouts as inconclusive; the context shown before the scan is pinned for every call.
+- Markdown reports escape all text from scanned objects; JSON `result` is `not-evaluated` under
+  `--fail-on none`; scans that could not list some resource types say INCOMPLETE, list them in JSON
+  `incomplete`, and `--fail-on-incomplete` exits 3; unwritable output paths exit 2.
+
 ### Unchanged
 - The research benchmark (PSS static vs PSA, NetworkPolicy vs CNI, pilot) and its tests.
 
