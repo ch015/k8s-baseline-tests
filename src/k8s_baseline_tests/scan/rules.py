@@ -182,14 +182,18 @@ RULES: tuple[Rule, ...] = (
          "create on serviceaccounts/token mints tokens for any service account in scope.",
          "Restrict with resourceNames or remove.",
          (RBAC_GOOD,)),
-    Rule("KBT-RBAC-ANONYMOUS-BINDING", "Role bound to anonymous or all users", "critical", "rbac",
-         "Binding to system:anonymous, system:unauthenticated or system:authenticated grants the role to "
-         "everyone who can reach the API server (or everyone with any credential).",
+    Rule("KBT-RBAC-ANONYMOUS-BINDING", "Role bound to anonymous users, all users or all service accounts",
+         "critical", "rbac",
+         "Binding to system:anonymous or system:unauthenticated grants the role to everyone who can reach the "
+         "API server (critical); system:authenticated to everyone with any credential and system:serviceaccounts "
+         "to every pod's token in the cluster (high).",
          "Bind the role to specific users, groups or service accounts.",
          (RBAC_GOOD,)),
-    Rule("KBT-RBAC-CLUSTER-ADMIN-BINDING", "cluster-admin bound to a non-system subject", "high", "rbac",
-         "cluster-admin is full control over the cluster. Every extra subject bound to it is a full "
-         "compromise if its credentials leak.",
+    Rule("KBT-RBAC-CLUSTER-ADMIN-BINDING", "cluster-admin (or a */*/* role) bound to a non-system subject", "high",
+         "rbac",
+         "cluster-admin, or any role granting every verb on every resource, is full control over the cluster. "
+         "Every extra subject bound to it is a full compromise if its credentials leak; a group of service "
+         "accounts (system:serviceaccounts[:<ns>]) makes every pod in scope a cluster admin (critical).",
          "Bind a narrower role. Keep cluster-admin to a break-glass group.",
          (RBAC_GOOD,)),
     # ------------------------------------------------------------ images / resources / hardening

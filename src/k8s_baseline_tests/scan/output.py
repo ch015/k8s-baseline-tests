@@ -83,6 +83,9 @@ def to_text(r: ScanResult, *, max_rows: int = 50) -> str:
     L = [f"kbt {__version__} scan: {_target_line(r)}",
          f"profile {r.profile}; fail on {r.fail_on}; " +
          ", ".join(f"{s} {c[s]}" for s in SEVERITIES) + f"; suppressed {len(r.suppressed)}"]
+    skipped = (r.inventory or {}).get("skipped_system", 0)
+    if skipped:  # IMPL-REVIEW v0.3 M-1: never let skipped objects look like "nothing found"
+        L.append(f"skipped {skipped} object(s) in system namespaces or default RBAC (--include-system to check them)")
     for w in r.warnings:
         L.append(f"warning: {w}")
     rows = r.active[:max_rows]

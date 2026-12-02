@@ -11,6 +11,7 @@ from typing import Any
 from .. import pss
 from ..netpol.evaluator import policy_types, selector_matches
 from .model import SEVERITIES, Finding, Obj
+from .defaults import DEFAULT_CLUSTERROLEBINDINGS, DEFAULT_CLUSTERROLES, SYSTEM_GROUPS
 from .rules import BY_ID, PSS_BY_CONTROL, PSS_OVERLAP
 
 SYSTEM_NAMESPACES = frozenset({"kube-system", "kube-public", "kube-node-lease"})
@@ -20,7 +21,6 @@ POD_TEMPLATE_KINDS = ("Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaS
 OWNER_KINDS = frozenset({"Deployment", "ReplicaSet", "StatefulSet", "DaemonSet", "ReplicationController", "Job",
                          "CronJob"})
 PSS_LABEL = "pod-security.kubernetes.io/enforce"
-BOOTSTRAP_LABEL = "kubernetes.io/bootstrapping"
 RBAC_GROUP = "rbac.authorization.k8s.io"
 
 
@@ -63,11 +63,40 @@ def is_system(o: Obj) -> bool:
         return True
     if o.kind == "Namespace" and o.name in SYSTEM_NAMESPACES:
         return True
-    if o.kind in ("ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding"):
-        labels = o.meta.get("labels") or {}
-        # kubeadm (and so kind) also installs kubeadm:* bindings, e.g. kubeadm:cluster-admins.
-        return labels.get(BOOTSTRAP_LABEL) == "rbac-defaults" or o.name.startswith(("system:", "kubeadm:"))
+    # Cluster-scoped RBAC: only the exact names a fresh cluster ships with. A `system:` prefix or the
+    # bootstrapping label can be chosen by anyone who creates RBAC objects (IMPL-REVIEW v0.3 M-1).
+    if o.kind == "ClusterRole":
+        return o.name in DEFAULT_CLUSTERROLES
+    if o.kind == "ClusterRoleBinding":
+        return o.name in DEFAULT_CLUSTERROLEBINDINGS
     return False
+
+
+def subject_class(s: dict[str, Any]) -> str:
+    """anonymous | all-users | all-serviceaccounts | namespace-serviceaccounts | serviceaccount | system | identity"""
+    kind, name = s.get("kind"), str(s.get("name") or "")
+    if kind == "ServiceAccount" or (kind == "User" and name.startswith("system:serviceaccount:")):
+        return "serviceaccount"
+    if name in ("system:anonymous", "system:unauthenticated"):
+        return "anonymous"
+    if name == "system:authenticated":
+        return "all-users"
+    if kind == "Group" and name == "system:serviceaccounts":
+        return "all-serviceaccounts"
+    if kind == "Group" and name.startswith("system:serviceaccounts:"):
+        return "namespace-serviceaccounts"
+    if name in SYSTEM_GROUPS or name.startswith("system:"):
+        return "system"
+    return "identity"
+
+
+def _subject_label(s: dict[str, Any]) -> str:
+    return f"{s.get('kind')} {(s.get('namespace') + '/') if s.get('namespace') else ''}{s.get('name')}"
+
+
+def _full_wildcard(rules: list[Any]) -> bool:
+    return any(isinstance(r, dict) and all("*" in (r.get(k) or []) for k in ("verbs", "resources", "apiGroups"))
+               for r in rules or [])
 
 
 @dataclass
@@ -85,6 +114,7 @@ class Inventory:
     netpols: dict[str, list[Obj]] = field(default_factory=lambda: defaultdict(list))
     limitranges: dict[str, list[Obj]] = field(default_factory=lambda: defaultdict(list))
     kinds: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    all_roles: dict[tuple[str, str, str], Obj] = field(default_factory=dict)  # incl. skipped defaults
 
     @classmethod
     def build(cls, objects: Iterable[Obj], *, mode: str = "manifests", include_system: bool = False) -> Inventory:
@@ -100,6 +130,8 @@ class Inventory:
                 inv.limitranges[o.namespace].append(o)
             elif o.kind in ("RoleBinding", "ClusterRoleBinding"):
                 inv.bindings.append(o)
+            if o.kind in ("Role", "ClusterRole"):
+                inv.all_roles[(o.kind, o.namespace if o.kind == "Role" else "", o.name)] = o
             if not include_system and is_system(o):
                 inv.skipped_system += 1
                 continue
@@ -321,15 +353,19 @@ def _role_bindings(inv: Inventory) -> dict[tuple[str, str, str], list[str]]:
     return out
 
 
-RBAC_CHECKS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...], bool], ...] = (
-    # rule id, verbs, resources, api groups, resourceNames narrows it
-    ("KBT-RBAC-ESCALATE-BIND", ("escalate", "bind"), ("roles", "clusterroles"), (RBAC_GROUP,), False),
+RBAC_CHECKS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...], str], ...] = (
+    # rule id, verbs, resources, api groups, what resourceNames does to it:
+    #   ""      no effect
+    #   "skip"  narrowed to named objects is the recommended form (Secrets)
+    #   "lower" still a privilege escalation towards the named identities, one severity lower
+    #           (impersonating system:masters, minting a token for an admin SA; IMPL-REVIEW v0.3 m-5)
+    ("KBT-RBAC-ESCALATE-BIND", ("escalate", "bind"), ("roles", "clusterroles"), (RBAC_GROUP,), ""),
     ("KBT-RBAC-IMPERSONATE", ("impersonate",), ("users", "groups", "serviceaccounts", "uids", "userextras"),
-     ("", "authentication.k8s.io"), True),
-    ("KBT-RBAC-SECRETS", ("get", "list", "watch"), ("secrets",), ("",), True),
-    ("KBT-RBAC-NODE-PROXY", ("get", "create", "update", "patch", "delete"), ("nodes/proxy",), ("",), False),
-    ("KBT-RBAC-POD-EXEC", ("create", "get"), ("pods/exec", "pods/attach"), ("",), False),
-    ("KBT-RBAC-TOKEN-CREATE", ("create",), ("serviceaccounts/token",), ("",), True),
+     ("", "authentication.k8s.io"), "lower"),
+    ("KBT-RBAC-SECRETS", ("get", "list", "watch"), ("secrets",), ("",), "skip"),
+    ("KBT-RBAC-NODE-PROXY", ("get", "create", "update", "patch", "delete"), ("nodes/proxy",), ("",), ""),
+    ("KBT-RBAC-POD-EXEC", ("create", "get"), ("pods/exec", "pods/attach"), ("",), ""),
+    ("KBT-RBAC-TOKEN-CREATE", ("create",), ("serviceaccounts/token",), ("",), "lower"),
 )
 
 
@@ -342,6 +378,7 @@ def check_rbac(inv: Inventory) -> Iterator[Finding]:
         bdetail = ("bound by " + " | ".join(binding_info)) if binding_info else "not bound in the scanned input"
         scoped = role.kind == "Role"
         hits: dict[str, list[str]] = defaultdict(list)
+        narrowed: set[str] = set()
         full_wildcard = False
         for i, rule in enumerate(rules):
             if not isinstance(rule, dict):
@@ -352,47 +389,61 @@ def check_rbac(inv: Inventory) -> Iterator[Finding]:
                 desc += f" resourceNames={rule.get('resourceNames')}"
             wildcard = "*" in (rule.get("verbs") or []) or "*" in (rule.get("resources") or [])
             if wildcard and rule.get("resources"):
-                implied = [rid for rid, verbs, resources, groups, named_ok in RBAC_CHECKS
-                           if not (named_ok and rule.get("resourceNames")) and _grants(rule, verbs, resources, groups)]
+                implied = [rid for rid, verbs, resources, groups, named in RBAC_CHECKS
+                           if not (named == "skip" and rule.get("resourceNames"))
+                           and _grants(rule, verbs, resources, groups)]
                 if implied:
                     desc += " (implies: " + ", ".join(implied) + ")"
                 hits["KBT-RBAC-WILDCARD"].append(desc)
                 full_wildcard |= all("*" in (rule.get(k) or []) for k in ("verbs", "resources", "apiGroups"))
                 continue  # the narrower RBAC rules would repeat the same entry
-            for rid, verbs, resources, groups, named_ok in RBAC_CHECKS:
-                if named_ok and rule.get("resourceNames"):
+            for rid, verbs, resources, groups, named in RBAC_CHECKS:
+                if named == "skip" and rule.get("resourceNames"):
                     continue
                 if _grants(rule, verbs, resources, groups):
                     hits[rid].append(desc)
+                    if named == "lower" and rule.get("resourceNames"):
+                        narrowed.add(rid)
         for rid, details in hits.items():
             r = BY_ID[rid]
             sev = r.severity
             if rid == "KBT-RBAC-WILDCARD" and full_wildcard and not scoped:
                 sev = "critical"
+            if rid in narrowed and len(hits[rid]) == sum("resourceNames=" in d for d in details):
+                sev = _lower(sev)  # every matching entry is limited to named identities
             if scoped:
                 sev = _lower(sev)
             yield Finding(rid, sev, role, f"{r.title}: {role.kind} {role.name}", details + [bdetail])
 
     for b in inv.bindings:
-        if not inv.include_system and is_system(b):
-            continue
         ref = b.data.get("roleRef") or {}
-        subs = b.data.get("subjects") or []
-        anon = [s for s in subs if s.get("name") in ("system:anonymous", "system:unauthenticated",
-                                                       "system:authenticated")]
-        if anon:
+        subs = [s for s in b.data.get("subjects") or [] if isinstance(s, dict)]
+        classes = {id(s): subject_class(s) for s in subs}
+        default = not inv.include_system and is_system(b)
+        broad = [s for s in subs if classes[id(s)] in ("anonymous", "all-users", "all-serviceaccounts")]
+        if broad and not default:  # the defaults bind discovery roles to system:authenticated etc.
             r = BY_ID["KBT-RBAC-ANONYMOUS-BINDING"]
-            names = [s.get("name") for s in anon]
-            sev = r.severity if set(names) - {"system:authenticated"} else "high"
+            names = [str(s.get("name")) for s in broad]
+            sev = r.severity if any(classes[id(s)] == "anonymous" for s in broad) else "high"
             yield Finding(r.id, sev, b, f"{r.title}: {ref.get('kind')} {ref.get('name')} -> {', '.join(names)}",
                           [f"roleRef {ref.get('kind')} {ref.get('name')}"])
-        if ref.get("kind") == "ClusterRole" and ref.get("name") == "cluster-admin":
-            others = [s for s in subs if not str(s.get("name", "")).startswith("system:")]
+        # cluster-admin, or any role that grants */*/*, bound to something that is not a built-in
+        # system identity. Checked on every binding, defaults included: a modified default is caught.
+        ns = b.namespace if ref.get("kind") == "Role" else ""
+        target = inv.all_roles.get((ref.get("kind"), ns, ref.get("name")))
+        admin = (ref.get("kind") == "ClusterRole" and ref.get("name") == "cluster-admin") or (
+            target is not None and _full_wildcard(target.data.get("rules")))
+        if admin:
+            others = [s for s in subs if classes[id(s)] != "system"]
             if others:
                 r = BY_ID["KBT-RBAC-CLUSTER-ADMIN-BINDING"]
-                names = [f"{s.get('kind')} {(s.get('namespace') + '/') if s.get('namespace') else ''}{s.get('name')}"
-                         for s in others]
-                yield Finding(r.id, r.severity, b, f"{r.title}: {', '.join(names)}", names)
+                names = [_subject_label(s) for s in others]
+                wide = [s for s in others if classes[id(s)] in ("anonymous", "all-users", "all-serviceaccounts",
+                                                                 "namespace-serviceaccounts")]
+                sev = "critical" if wide else r.severity
+                what = "cluster-admin" if ref.get("name") == "cluster-admin" else f"{ref.get('kind')} {ref.get('name')} (*/*/*)"
+                yield Finding(r.id, sev, b, f"{r.title}: {what} -> {', '.join(names)}",
+                              names + [f"roleRef {ref.get('kind')} {ref.get('name')}"])
 
 
 # ------------------------------------------------------------------ driver

@@ -260,7 +260,9 @@ def test_rbac_resource_names_wildcards_and_bindings():
                 {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": {"name": "b"},
                  "roleRef": {"kind": "ClusterRole", "name": "god"},
                  "subjects": [{"kind": "ServiceAccount", "name": "sa", "namespace": "x"}]})
-    assert [(f.rule, f.severity) for f in full] == [("KBT-RBAC-WILDCARD", "critical")]
+    assert sorted((f.rule, f.severity) for f in full) == [("KBT-RBAC-CLUSTER-ADMIN-BINDING", "high"),
+                                                          ("KBT-RBAC-WILDCARD", "critical")]
+    full = [f for f in full if f.rule == "KBT-RBAC-WILDCARD"]
     assert "implies: KBT-RBAC-ESCALATE-BIND" in full[0].details[0]
     assert "ServiceAccount x/sa" in full[0].details[-1]
     partial = scan(role([{"apiGroups": ["*"], "resources": ["*"], "verbs": ["get"]}]))
@@ -275,7 +277,7 @@ def test_rbac_resource_names_wildcards_and_bindings():
     authn = scan(binding([{"kind": "Group", "name": "system:authenticated"}]))
     assert authn[0].severity == "high"
     admin = scan(binding([{"kind": "User", "name": "alice"}, {"kind": "Group", "name": "system:masters"}], "cluster-admin"))
-    assert [f.rule for f in admin] == ["KBT-RBAC-CLUSTER-ADMIN-BINDING"] and admin[0].details == ["User alice"]
+    assert [f.rule for f in admin] == ["KBT-RBAC-CLUSTER-ADMIN-BINDING"] and admin[0].details[0] == "User alice"
 
 
 def test_system_objects_and_owned_objects_are_skipped_unless_asked():
@@ -617,3 +619,56 @@ def test_reports_do_not_claim_pass_with_fail_on_none():
     assert "PASS" not in output.to_markdown(r) and "PASS" not in output.to_html(r)
     assert "not tied to severity" in output.to_markdown(r)
 
+
+def crb(name, role, subjects, labels=None):
+    meta = {"name": name, **({"labels": labels} if labels else {})}
+    return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": meta,
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role},
+            "subjects": subjects}
+
+
+def test_m1_system_looking_names_and_service_account_subjects_are_reported():
+    boot = {"kubernetes.io/bootstrapping": "rbac-defaults"}
+    docs = [
+        role([{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}], name="system:metrics-helper"),
+        crb("system:metrics-helper", "cluster-admin", [{"kind": "ServiceAccount", "name": "evil", "namespace": "default"}]),
+        crb("ops-admin", "cluster-admin", [{"kind": "User", "name": "system:serviceaccount:default:evil"},
+                                           {"kind": "Group", "name": "system:serviceaccounts"}]),
+        role([{"apiGroups": [""], "resources": ["secrets"], "verbs": ["list"]}], name="secret-lister", labels=boot),
+    ]
+    got = {(f.rule, f.obj.name): f.severity for f in scan(*docs)}
+    assert got[("KBT-RBAC-WILDCARD", "system:metrics-helper")] == "critical"
+    assert got[("KBT-RBAC-CLUSTER-ADMIN-BINDING", "system:metrics-helper")] == "high"
+    assert got[("KBT-RBAC-CLUSTER-ADMIN-BINDING", "ops-admin")] == "critical"  # every pod is cluster admin
+    assert got[("KBT-RBAC-ANONYMOUS-BINDING", "ops-admin")] == "high"
+    assert got[("KBT-RBAC-SECRETS", "secret-lister")] == "high"  # a label alone does not make it a default
+
+
+def test_m1_real_defaults_stay_quiet_and_modified_defaults_are_caught():
+    defaults = [
+        role([{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}], name="cluster-admin"),
+        crb("cluster-admin", "cluster-admin", [{"kind": "Group", "name": "system:masters"}]),
+        crb("kubeadm:cluster-admins", "cluster-admin", [{"kind": "Group", "name": "kubeadm:cluster-admins"}]),
+        crb("system:discovery", "system:discovery", [{"kind": "Group", "name": "system:authenticated"}]),
+        crb("system:service-account-issuer-discovery", "system:service-account-issuer-discovery",
+            [{"kind": "Group", "name": "system:serviceaccounts"}]),
+    ]
+    assert scan(*defaults) == []
+    tampered = crb("cluster-admin", "cluster-admin", [{"kind": "Group", "name": "system:masters"},
+                                                      {"kind": "User", "name": "mallory"}])
+    assert [f.rule for f in scan(tampered)] == ["KBT-RBAC-CLUSTER-ADMIN-BINDING"]
+
+
+def test_m1_text_output_reports_skipped_objects():
+    inv = engine.Inventory.build([Obj(dep(ns="kube-system"))])
+    r = output.ScanResult("manifests", {"inputs": ["t"]}, "restricted", "high", [],
+                          inventory={"skipped_system": inv.skipped_system, "skipped_owned": 0})
+    assert "skipped 1 object(s) in system namespaces or default RBAC" in output.to_text(r)
+
+
+def test_m5_named_impersonation_and_token_minting_are_reported_one_level_lower():
+    imp = {"apiGroups": [""], "resources": ["groups"], "verbs": ["impersonate"], "resourceNames": ["system:masters"]}
+    tok = {"apiGroups": [""], "resources": ["serviceaccounts/token"], "verbs": ["create"], "resourceNames": ["admin"]}
+    sec = {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": ["one"]}
+    got = {f.rule: f.severity for f in scan(role([imp, tok, sec]))}
+    assert got == {"KBT-RBAC-IMPERSONATE": "medium", "KBT-RBAC-TOKEN-CREATE": "low"}
