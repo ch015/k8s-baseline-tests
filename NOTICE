@@ -26,6 +26,26 @@ Each item stays under its own license.
   here): kindest/node v1.37.0 (Apache-2.0) and
   registry.k8s.io/e2e-test-images/agnhost 2.66.1 (Apache-2.0), both by digest.
 
+- Real-world validation of `kbt scan` (scripts/realworld/run.py, `kbt fetch
+  realworld` / `kbt fetch compare-tools`), downloaded on demand, not stored here:
+  Helm v4.3.2 (Apache-2.0), https://github.com/helm/helm;
+  Helm charts ingress-nginx 4.15.1, kube-prometheus-stack 94.4.0, argo-cd
+  10.20.4 and cert-manager v1.21.3 (all Apache-2.0), from their public chart
+  repositories; Polaris v10.2.7 (Apache-2.0), https://github.com/FairwindsOps/polaris;
+  Kubescape v4.0.21 (Apache-2.0), https://github.com/kubescape/kubescape, with
+  kubescape/regolibrary v2.0.39 release artifacts (Apache-2.0);
+  kube-bench v0.17.0 job.yaml and container image (Apache-2.0),
+  https://github.com/aquasecurity/kube-bench. Rendered chart output and tool
+  reports are written to the run's output directory and are not committed;
+  docs/realworld-validation.md quotes short excerpts (object names, rule and
+  check IDs, counts) for the comparison.
+- Dockerfile base images, pulled by digest at build time: python:3.13-slim
+  (Docker Official Image; Python is PSF-licensed) and ghcr.io/astral-sh/uv
+  0.12.19 (Apache-2.0 or MIT). kubectl v1.37.3 (Apache-2.0) is downloaded
+  and checked against its SHA-256.
+- examples/hardened-app.yaml references the public image
+  nginxinc/nginx-unprivileged:1.29.3 by digest (not redistributed).
+
 Derived knowledge, not copied code:
 
 - src/k8s_baseline_tests/pss.py re-implements the Pod Security Standards

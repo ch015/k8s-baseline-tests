@@ -1,7 +1,7 @@
 # k8s-baseline-tests 설계 문서 (DESIGN.md)
 
-- 상태: **v0.2-rev6 (PSS 정적 + PSA 런타임을 로컬 kind에서 실측, NetworkPolicy 참조 평가기와 kindnet·Calico 실측)**. rev6은 v0.2 구현 독립 검토를 반영한 개정본이다([rev6] 표시, 요약은 §16.6). rev5는 rev4에 v0.2 구현과 첫 실클러스터 실행 결과를 반영한 개정본이다([rev5] 표시, 요약은 §16). rev4는 v0.1 구현 독립 검토 반영본이다. 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
-- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4, 2026-11-30 rev5, 2026-11-30 rev6)
+- 상태: **v0.3-rev7 (사용자용 스캐너 `kbt scan` 추가, 공개 Helm 차트 4종으로 manifests·cluster 모드 실측)**. rev7은 v0.3에서 연구 벤치마크 옆에 실사용 점검 도구를 더한 개정본이다([rev7] 표시, 설계와 실측은 §17). 연구 벤치마크의 설계와 수치는 rev6에서 바뀌지 않았다. rev6은 v0.2 구현 독립 검토를 반영한 개정본이다([rev6] 표시, 요약은 §16.6). rev5는 rev4에 v0.2 구현과 첫 실클러스터 실행 결과를 반영한 개정본이다([rev5] 표시, 요약은 §16). rev4는 v0.1 구현 독립 검토 반영본이다. 구현과 설계가 달라진 점은 §15에 모았다. 이 문서의 "계획" 서술 중 v0.1에서 구현된 것과 아닌 것은 §12 v0.1과 §15에서 구분한다.
+- 작성일: 2026-11-29 (개정: 2026-11-29 rev1, 2026-11-29 rev2, 2026-11-29 rev3, 2026-11-29 rev4, 2026-11-30 rev5, 2026-11-30 rev6, 2026-12-02 rev7)
 - 라이선스: MIT (본 저장소의 코드와 문서. 외부 도구, 표준 문서, 차트는 각자의 라이선스를 따른다. §4 참조)
 
 > **사실 확인 표기 규칙**
@@ -12,7 +12,7 @@
 
 ## 목차
 
-0. 한 줄 요약 · 1. 배경과 동기 · 2. 연구 질문과 가설(2.1 가설, 2.2 관련 표준·도구·선행 연구) · 3. 범위와 비범위 · 4. 대상 데이터와 라이선스 · 5. 정답 구성(5.1 기준 차트, 5.2 변이와 유효성 게이트, 5.3 정답 표기, 5.4 정답 검증, 5.5 NetworkPolicy, 5.6 RBAC) · 6. 평가 지표 · 7. 실험 설계와 기준선(7.1 요인과 교차 범위, 7.2 기준선, 7.3 실행 절차, 7.4 판정 규칙, 7.5 실행 규모, 7.6 사전 분석 계획) · 8. 아키텍처와 디렉터리 · 9. 재현성 · 10. 언어와 도구 선택 · 11. 윤리·안전, 위험과 한계 · 12. 로드맵 · 13. 사실 확인 로그 · 14. 열린 질문 · 15. v0.1 구현과 설계의 차이 · 16. v0.2 구현과 실측
+0. 한 줄 요약 · 1. 배경과 동기 · 2. 연구 질문과 가설(2.1 가설, 2.2 관련 표준·도구·선행 연구) · 3. 범위와 비범위 · 4. 대상 데이터와 라이선스 · 5. 정답 구성(5.1 기준 차트, 5.2 변이와 유효성 게이트, 5.3 정답 표기, 5.4 정답 검증, 5.5 NetworkPolicy, 5.6 RBAC) · 6. 평가 지표 · 7. 실험 설계와 기준선(7.1 요인과 교차 범위, 7.2 기준선, 7.3 실행 절차, 7.4 판정 규칙, 7.5 실행 규모, 7.6 사전 분석 계획) · 8. 아키텍처와 디렉터리 · 9. 재현성 · 10. 언어와 도구 선택 · 11. 윤리·안전, 위험과 한계 · 12. 로드맵 · 13. 사실 확인 로그 · 14. 열린 질문 · 15. v0.1 구현과 설계의 차이 · 16. v0.2 구현과 실측 · 17. v0.3 사용자용 스캐너 [rev7]
 
 ---
 
@@ -156,7 +156,7 @@ Kubernetes 보안 기준선(Pod Security Standards, NetworkPolicy, RBAC 최소�
 - **`ephemeralContainers` 경로의 Helm 차트 테스트**: Pod 생성 시에도, Pod 템플릿에서도 API 검증이 금지한다 ✅. Helm으로는 만들 수 없으므로 차트 실험에서 뺀다. `kubectl debug`(ephemeralcontainers 서브리소스) 경로는 v0.5의 별도 실험 후보로 둔다.
 - AdminNetworkPolicy, Cilium/Calico 고유 CRD 정책(v1.0 이후 검토).
 - LLM 기반 도구 평가(현재 범위에 없음. 추가 시 §11.2의 오염 대책을 먼저 적용).
-- 운영용 정책 번들 제공. 본 저장소의 정책은 실험 기준선일 뿐이다.
+- 운영용 정책 번들 제공. 본 저장소의 정책은 실험 기준선일 뿐이다. [rev7] v0.3의 `kbt scan`은 점검(보고) 도구이고 어드미션 정책이나 집행 수단을 제공하지 않는다(§17).
 - 실제 기업·개인 클러스터, 비공개 차트, 실데이터(실제 시크릿, 실제 사용자 정보).
 
 ### 3.3 클린룸 원칙
@@ -601,7 +601,7 @@ k8s-baseline-tests/
 
 ### 11.1 윤리·안전
 
-- **허가된 대상만**: 모든 런타임 실험은 실험자가 소유한 로컬 kind 클러스터에서만 한다. 원격 클러스터, 공유 클러스터, 클라우드 계정을 대상으로 하는 실행 경로를 코드에 두지 않는다.
+- **허가된 대상만**: 모든 런타임 실험은 실험자가 소유한 로컬 kind 클러스터에서만 한다. 원격 클러스터, 공유 클러스터, 클라우드 계정을 대상으로 하는 실행 경로를 코드에 두지 않는다. [rev7] 예외는 사용자용 `kbt scan cluster`다. 사용자가 고른 context를 읽기 전용으로 읽고(§17.4 가드), 쓰기는 `--probe` 명시와 확인 뒤 전용 네임스페이스 안에서만 한다. 벤치마크 명령(`run --runtime`, `gate`, `runtime`, `netpol run --runtime`)은 여전히 로컬 kind 안전장치를 통과해야만 실행된다. 개발·검증은 로컬 kind에서만 했다.
 - **안전장치(v0.1, 모두 만족해야 실행)**: (1) 현재 kubeconfig 컨텍스트가 `kind-` 접두사이고 같은 이름의 클러스터가 `kind get clusters` 목록에 있다, (2) API 서버 엔드포인트 호스트가 루프백(127.0.0.1 또는 ::1)이다, (3) 노드 이름이 로컬 컨테이너 런타임의 kind 노드 컨테이너와 일치한다. 컨텍스트 이름은 사용자가 바꿀 수 있으므로 (1)만으로는 부족하다. [rev5] (1)은 "kbt 전용 kubeconfig(`.cache/kbt/kubeconfig`)에 `kind-<이름>` 컨텍스트가 있다"로 바꿨다. 모든 kubectl 호출이 `--context kind-<이름>`을 넘기고 사용자 `~/.kube/config`는 쓰지 않는다(§16.1).
 - **실데이터 금지**: 실제 시크릿, 자격 증명, 개인정보, 실제 조직 설정을 쓰지 않는다. 픽스처의 Secret은 무작위 생성 더미 값이다.
 - **공격 기법의 범위**: RBAC 권한 상승 경로는 SAR로 "가능 여부"만 확인한다. 실제 상승을 수행하는 공격 코드(토큰 탈취, 노드 탈출)는 작성하지 않는다. privileged/hostPath 변이는 Pod 생성 가능 여부만 관찰하고 호스트에 접근하는 명령을 실행하지 않는다.
@@ -669,6 +669,7 @@ k8s-baseline-tests/
 - RBAC 변이, Ω_RBAC 열거, risky 집합, SAR, 감사 로그 + audit2rbac.
 - 공개 차트 코퍼스(선정 기준 통과 20–50개) 수집 명세, 정적 전체 도구 실행, 런타임 코퍼스 차트의 런타임 실행.
 - **DoD**: 픽스처 EPR·Risky-Verb Recall(두 집단), 공개 차트 EPR_U 분포와 정적–런타임 일치도가 나온다.
+- [rev7] **실제 v0.3(2026-12-02)**: 저장소 소유자의 목표("목데이터 수준이 아닌 실제 사용 가능한 동작 수준")에 맞춰 v0.3은 사용자용 스캐너 `kbt scan`으로 바꿨다(§17). 위 목록 중 구현한 것은 RBAC 위험 동사의 정적 탐지(risky 집합에 해당하는 규칙, 역할 단위)와 공개 차트 4개의 렌더링·설치·스캔이다. RBAC 변이, Ω_RBAC 열거, SAR, 감사 로그 기반 EPR, 20–50개 코퍼스와 그 런타임 실행은 하지 않았고 v0.4 이후로 넘긴다. 따라서 위 DoD는 충족하지 않는다.
 
 ### v0.4: 민감도와 정답 품질
 - PSA 정책 버전 고정(`v1.33` vs `latest`), 클러스터 버전 3개(20% 표본), values 표본(VS), 면제 실험.
@@ -911,3 +912,72 @@ k8s-baseline-tests/
 | m-10 | 기본 ServiceAccount 생성 전 Pod 생성(kindnet 6/27 error) | NP: Pod 전 ServiceAccount 대기 + 재시도. PSS: 해당 FailedCreate 이벤트는 판정에 쓰지 않고 계속 대기, Pod apply는 재시도 | `netpol/runner.py` `wait_serviceaccount`, `runtime/observe.py` `decide_workload` |
 
 **검토 반영 후 실측(새 clone, 2026-11-30, 같은 VM에서 다른 세션의 컨테이너가 함께 돌던 상태)**: PSS 전체 런타임 21분 52초, 5,296/5,296 작업, 측정 오류 0, 재시도 0회. 지표는 §16.2와 같다(Enforcement Rate 1.000, DF 0.833, 기대 일치 1.000, Flakiness 0, PSA 차등 대조 1,104/1,104, 경고만 1,084/1,104, Kyverno D = 0). 재시도 경로는 이 실행에서 쓰이지 않았으므로 실제 과부하에서의 효과는 ⚠️ 오프라인 테스트로만 확인했다. NetworkPolicy는 kindnet 183초, Calico 153초(+ 설치 64초, IPPool 10.244.0.0/16, Pod IP 10.244.x), 두 CNI 모두 215개 정의 셀에서 MA 1.000, FO·FC 0, error 0/27, refused 0셀, 정적 존재 검사 정밀도 0.625. 포트 확인과 대기로 실행이 첫 측정(97·109초)보다 길다.
+
+## 17. v0.3 사용자용 스캐너 `kbt scan` [rev7]
+
+### 17.1 목표와 범위
+
+v0.2까지는 합성 케이스로 정적 검사와 런타임 집행을 비교하는 연구 도구였다. v0.3은 외부 사용자가 설치해 **자기 매니페스트와 자기 클러스터**에 바로 쓰는 점검 경로를 더한다. 연구 벤치마크의 명령·데이터·수치는 바꾸지 않는다(v0.2의 테스트 189개는 그대로 통과한다).
+
+- 입력: 파일·디렉터리·표준입력의 YAML/JSON(일반 매니페스트, `kubectl kustomize`/`kustomize build` 출력, `helm template` 출력), 또는 kubeconfig context의 살아 있는 클러스터.
+- 출력: 터미널 텍스트, Markdown, 단일 HTML, JSON(스키마 동봉), SARIF 2.1.0, 심각도 임계 기반 종료 코드(0/1/2/3), 예외 파일.
+- 비목표: 정책 집행(어드미션), 자동 수정, 원격 서비스 연동, 이미지 CVE, 노드 설정 점검.
+- 설치된 휠만으로 동작해야 하므로 `scan` 패키지는 저장소의 `specs/`를 읽지 않는다. 규칙 목록은 코드(`scan/rules.py`), PSS 판정은 연구용 참조 평가기(`pss.py`)를 그대로 쓴다.
+
+### 17.2 구조
+
+`scan/loader.py`(입력) → `scan/engine.py`(Inventory 구성과 규칙 실행) → `scan/exceptions.py`(예외 적용) → `scan/output.py`(렌더링). 클러스터 모드는 `scan/cluster.py`가 Inventory 입력을 만들고, `scan/probe.py`가 탐침 결과를 finding으로 더한다. 명령 처리는 `scan/command.py`.
+
+- 로더는 YAML 스트림을 `---` 줄 단위로 나눠 문서마다 따로 파싱한다. 오류가 문서 하나에 갇히고, 모든 객체가 시작 줄 번호를 가진다(SARIF 위치). 열 0의 `---`는 블록 스칼라 안에 올 수 없으므로 분할이 안전하다.
+- PyYAML은 YAML 1.1의 `=`(value 태그)를 SafeLoader로 만들지 못한다. 실제 kube-prometheus-stack CRD의 `enum: [..., =, ...]`에서 실패해, 로더에서 이 암시적 해석기만 뺐다(Kubernetes의 sigs.k8s.io/yaml은 YAML 1.2라 문자열 `=`로 읽는다).
+
+### 17.3 규칙 설계
+
+- **PSS 19개**는 참조 평가기의 통제마다 규칙 하나다. 이 평가기는 연구 벤치마크에서 PSA 실제 판정과 1,104/1,104 일치했다(§16.2). hostNetwork일 때 containerPort가 hostPort로 채워지는 API 기본값 처리도 그대로 반영한다. restricted 변형(seccomp, capabilities, procMount)은 baseline 통제가 이미 적은 내용을 빼고 남는 것만 보고한다.
+- **심각도**는 노드 장악으로 바로 이어지는 것(privileged, HostProcess, 전체 와일드카드 ClusterRole, 익명 바인딩)을 critical, 호스트 자원·권한 상승·비밀 읽기를 high, 격리·강화 누락을 medium, 다층 방어 항목을 low로 둔다. 네임스페이스 범위 Role은 같은 규칙에서 한 단계 낮춘다.
+- **소유 관계**: 컨트롤러가 만든 Pod·ReplicaSet·Job은 소유자로 한 번만 본다(클러스터 모드에서 같은 문제가 여러 번 나오지 않게).
+- **시스템 객체**: `kube-system`·`kube-public`·`kube-node-lease`와 bootstrap RBAC는 기본으로 건너뛰되, 참조 해석(바인딩, ServiceAccount)에는 쓴다.
+- **리소스**: 메모리 limit과 CPU·메모리 request만 본다. request가 없으면 limit이 request가 되는 기본값 처리와 네임스페이스 LimitRange 기본값을 반영한다. CPU limit은 권장이 갈려 넣지 않았다.
+- **NetworkPolicy**: (a) 워크로드가 있는데 정책이 없는 네임스페이스, (b) 정책은 있지만 어떤 Ingress 정책의 podSelector도 Pod 템플릿 레이블을 고르지 않는 워크로드. (b)는 실사용 검증에서 argo-cd 차트(정책이 일부 컴포넌트만 선택)를 Polaris·Kubescape는 잡고 kbt는 못 잡은 데서 추가했다. 선택 판정은 연구용 NetworkPolicy 평가기의 `selector_matches`를 쓴다. hostNetwork Pod는 NetworkPolicy 대상이 아니므로 뺀다.
+- **RBAC**: 역할의 규칙 항목마다 본다. `*`가 verbs나 resources에 있으면 와일드카드 하나로 보고하고, 그 항목이 함축하는 좁은 위험(Secrets 읽기, nodes/proxy 등)을 `implies:`로 적는다. resourceNames로 좁힌 Secrets·impersonate·토큰 생성은 권장 수정 방식이므로 finding을 내지 않는다. 역할마다 바인딩된 주체를 함께 적는다. 여러 바인딩을 합친 실효 권한과 경로 분석은 하지 않는다.
+- **서비스어카운트 토큰**: Pod의 `automountServiceAccountToken`, 없으면 ServiceAccount의 값을 본다. 입력에 ServiceAccount가 없으면 기본값(마운트함)으로 보고 그렇게 적는다.
+
+### 17.4 클러스터 모드의 안전성
+
+- 모든 kubectl 호출은 `ReadOnlyKubectl.run`을 거치고, 인자에서 플래그와 그 값을 뺀 첫 단어가 `get`·`version`·`api-resources`이거나 `config view|current-context|get-contexts`·`auth can-i`일 때만 프로세스를 띄운다. 그 밖의 동사, kubectl 플러그인(첫 단어가 플러그인 이름), `--watch`·`--raw`·`--as*`·`--edit`는 거부한다.
+- 읽는 리소스는 16종이고 Secret·ConfigMap은 없다. 이 16종에 get/list만 준 역할(`examples/kbt-scan-reader-rbac.yaml`)로 cluster-admin과 같은 finding이 나오는지 실측으로 확인했다(§17.7).
+- 목록 조회가 Forbidden이면 그 리소스를 coverage의 `not_readable`로 남기고 계속한다. 전부 거부면 종료 코드 3과 함께 `-n`을 안내한다(네임스페이스 한정 권한은 `--all-namespaces` 목록이 거부되므로).
+- 탐침은 쓰기가 필요한 유일한 기능이다. `kbt-probe-<8 hex>` 이름 패턴과 대상 네임스페이스를 `ProbeKubectl`이 매 호출 전에 확인하고, Namespace·Pod·NetworkPolicy 외 종류는 만들지 않는다. PSA 점검은 `create --dry-run=server`로 한다. 어드미션은 실제 생성과 똑같이 돌지만 privileged 컨테이너가 사용자 클러스터에서 실제로 뜨지 않는다. NetworkPolicy 점검만 restricted를 지키는 Pod 2개를 실제로 띄운다. 정리는 `finally`에서 네임스페이스를 지우고 `get`이 NotFound가 될 때까지 기다린다.
+
+### 17.5 출력 계약
+
+- JSON은 `schemaVersion: 1`이고 `scan/scan-result.schema.json`으로 테스트에서 검증한다. 필드를 지우거나 의미를 바꾸면 `schemaVersion`을 올린다.
+- SARIF는 규칙 전체를 `tool.driver.rules`에 넣고 결과마다 `ruleIndex`, 파일·줄(manifests 모드), 논리 위치(객체 이름), `partialFingerprints`(규칙·종류·네임스페이스·이름 해시)를 둔다. 심각도는 `security-severity`(critical 9.5, high 8.0, medium 5.5, low 3.0)와 `level`(critical·high는 error, medium은 warning, 나머지 note)로 옮긴다. 예외로 가린 결과는 지우지 않고 `suppressions`에 이유를 넣는다.
+- 종료 코드: 0 통과, 1 `--fail-on` 이상 finding, 2 입력·사용법 오류, 3 클러스터 접근 오류. argparse 오류도 2다.
+- HTML·Markdown은 매니페스트에서 온 문자열을 모두 이스케이프한다. 객체 이름은 공격자가 정할 수 있는 입력이기 때문이다.
+
+### 17.6 실사용 검증 설계
+
+- **대상**: 공개 차트 4개, 버전과 digest 고정(`specs/downloads.yaml` `realworld`). ingress-nginx 4.15.1(인그레스 컨트롤러, Secrets를 읽는 ClusterRole), kube-prometheus-stack 94.4.0(노드 에이전트의 hostNetwork·hostPath, 오퍼레이터가 런타임에 만드는 StatefulSet, 5 MB CRD), argo-cd 10.20.4(`*` ClusterRole, 일부 컴포넌트만 고르는 NetworkPolicy), cert-manager v1.21.3(대체로 restricted 준수). 모두 Apache-2.0이다. 렌더링 결과는 저장소에 넣지 않고 실행 때 만든다.
+- **환경**: 로컬 kind v0.33.0, kindest/node v1.37.0(digest 고정), kindnet. 차트는 기본 values로 설치하고 cert-manager만 `crds.enabled=true`를 준다.
+- **비교 도구**: Polaris v10.2.7(기본 설정), Kubescape v4.0.21(framework `allcontrols`, regolibrary v2.0.39를 `--use-artifacts-from`으로, `--keep-local`, macOS에서는 루프백 외 외부 연결을 막은 `sandbox-exec` 안에서 실행해 ARMO 백엔드에 요청하지 않음). kube-bench v0.17.0은 공식 Job을 digest 고정 이미지로 kind 노드에서 실행했다.
+- **비교 단위**: 세 도구의 검사 ID를 같은 성질끼리 묶은 범주(`scripts/realworld/mapping.yaml`)와 단위(워크로드, 네임스페이스, 역할, 바인딩)로 객체 집합을 만들고 교집합·차집합을 센다. 범위는 차트 네임스페이스 4개와 차트가 만든 클러스터 범위 객체다. 차이는 객체를 열어 원인을 확인했다(§17.7, docs/realworld-validation.md).
+- **정답 없음**: 이 비교는 도구 간 일치도이지 정확도가 아니다. 차이의 원인은 기록하지만 어느 쪽이 맞는지를 사람이 판정하지는 않았다.
+
+### 17.7 실측 결과
+
+- manifests(차트 4종 렌더링 8.5 MB·262 문서): 0.5초, critical 1·high 13·medium 36·low 60. kube-prometheus-stack CRD의 `=` 값에서 로더가 실패해 고쳤다(§17.2).
+- cluster(kind에 같은 차트 설치, 객체 373개): 0.5초, critical 1·high 13·medium 41·low 55. 최소 권한 SA와 cluster-admin의 finding 집합이 같았다. 네임스페이스 한정 SA는 `-n` 없이는 종료 코드 3과 안내, `-n`으로는 Coverage에 못 읽은 RBAC 4종을 적고 스캔했다. 탐침은 psa-default admitted, psa-enforce rejected-by-pod-security, netpol enforced였고 네임스페이스가 사라진 것을 확인했다.
+- manifests에만 Helm hook Job 5개와 테스트 Pod가, cluster에만 오퍼레이터가 만든 StatefulSet 2개와 네임스페이스 레이블 finding이 있다. 두 모드는 서로를 대신하지 않는다.
+- 도구 비교: 워크로드·NetworkPolicy 범주는 Polaris 기본 예외를 끄면(`--disallow-config-exemptions`) kbt와 완전히 일치하고 Kubescape와도 일치했다. 남은 차이의 원인(hostPort 기본값, resourceNames, Kubescape의 runAsGroup 요구, Polaris의 `rules: null` 판정, 완료된 Job과 CR 소유 객체의 범위)은 docs/realworld-validation.md §5.3에 있다. 비교 중 kbt가 놓친 경우(일부 워크로드만 고르는 NetworkPolicy)는 규칙 `KBT-NETPOL-POD-UNSELECTED`로 고쳤고, kind의 `kubeadm:cluster-admins` 오탐은 시스템 객체로 분류했다.
+- kube-bench는 노드 설정 점검이고, 겹치는 섹션 5 34개가 모두 수동(WARN)이라 finding 단위 비교 항목이 없다.
+- 성능(로컬 kind): 객체 4,928개 1.1–1.3초, 22,578개 14–15초(RSS 0.6 GB). manifests 170 MB는 호스트 부하에 따라 12–63초, RSS 최대 1.2 GB.
+
+### 17.8 v0.3에서 하지 않은 것
+
+- 실제 클라우드 계정·원격·운영 클러스터 실행(로컬 kind만), EKS·GKE·AKS 고유 동작.
+- RBAC 실효 권한(바인딩 합산), 권한 경로 분석, EPR, RBAC 변이 케이스(§5.6).
+- CRD 워크로드의 Pod 템플릿, Service·Ingress 노출 점검, 인라인 예외(어노테이션), 자동 수정.
+- 컨테이너 이미지의 레지스트리 배포(빌드 정의만 있음). CI의 실사용 검증 job은 수동 실행이며 실행 기록이 없다.
+- 공개 차트 20–50개 코퍼스(4개로 기능 검증만 함).
+

@@ -33,11 +33,21 @@ before 1.0 a minor version may change command-line flags and output formats.
   Polaris v10.2.7 and Kubescape v4.0.21 (offline rules) and run next to kube-bench v0.17.0;
   throughput and large-cluster timings.
 - `kbt fetch realworld` (Helm v4.3.2 and the charts) and `kbt fetch compare-tools`, pinned by SHA-256.
-- `examples/` (insecure and hardened app, exceptions file), `Dockerfile`, `SECURITY.md`, this file.
+- `examples/` (insecure and hardened app, exceptions file, least-privilege reader RBAC), `Dockerfile`,
+  `SECURITY.md`, this file.
 
-### Fixed
+### Found and fixed during the real-world validation
 - PyYAML read a bare `=` (YAML 1.1 value tag) as an error; real CRDs in kube-prometheus-stack use
   it. The scanner's loader now reads it as the string `=` like Kubernetes does.
+- A namespace whose NetworkPolicies select only some pods (argo-cd) was reported as covered; the
+  new rule `KBT-NETPOL-POD-UNSELECTED` reports the workloads no Ingress policy selects.
+- kind/kubeadm's `kubeadm:cluster-admins` binding was reported as a cluster-admin finding; `kubeadm:*`
+  objects are now treated as distribution defaults like `system:*`.
+- The probe reported its namespace as cleaned up while it was still terminating; it now waits
+  until the namespace is gone.
+- Empty input (e.g. a failed `helm template` in a pipe) passed with exit 0; it is now exit 2
+  unless `--allow-empty`. Objects defined more than once in the input are warned.
+- Reports said "PASS" under `--fail-on none`.
 
 ### Unchanged
 - The research benchmark (PSS static vs PSA, NetworkPolicy vs CNI, pilot) and its tests.
