@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ch015/k8s-baseline-tests/scan-result.schema.json",
+  "title": "kbt scan result (schemaVersion 1)",
+  "type": "object",
+  "required": ["schemaVersion", "tool", "mode", "target", "profile", "failOn", "result", "summary", "findings", "rules", "warnings"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {"name": {"const": "kbt"}, "version": {"type": "string"}, "informationUri": {"type": "string"}}
+    },
+    "startedAt": {"type": "string"},
+    "mode": {"enum": ["manifests", "cluster"]},
+    "target": {"type": "object"},
+    "profile": {"enum": ["baseline", "restricted"]},
+    "failOn": {"enum": ["critical", "high", "medium", "low", "info", "none"]},
+    "result": {"enum": ["pass", "fail"]},
+    "summary": {
+      "type": "object",
+      "required": ["bySeverity", "active", "suppressed", "byRule"],
+      "properties": {
+        "bySeverity": {
+          "type": "object",
+          "required": ["critical", "high", "medium", "low", "info"],
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "active": {"type": "integer", "minimum": 0},
+        "suppressed": {"type": "integer", "minimum": 0},
+        "byRule": {"type": "object", "additionalProperties": {"type": "integer"}}
+      }
+    },
+    "inventory": {"type": "object"},
+    "coverage": {"type": "object"},
+    "timing": {"type": "object", "additionalProperties": {"type": "number"}},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "probe": {"type": ["object", "null"]},
+    "rules": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["title", "severity", "category", "rationale", "remediation", "references"],
+        "properties": {
+          "severity": {"enum": ["critical", "high", "medium", "low", "info"]},
+          "references": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rule", "severity", "object", "location", "message", "details", "suppressed"],
+        "properties": {
+          "rule": {"type": "string", "pattern": "^KBT-[A-Z0-9-]+$"},
+          "severity": {"enum": ["critical", "high", "medium", "low", "info"]},
+          "object": {
+            "type": "object",
+            "required": ["apiVersion", "kind", "namespace", "name"],
+            "properties": {
+              "apiVersion": {"type": "string"},
+              "kind": {"type": "string"},
+              "namespace": {"type": ["string", "null"]},
+              "name": {"type": "string"}
+            }
+          },
+          "location": {
+            "type": "object",
+            "required": ["source"],
+            "properties": {
+              "source": {"type": ["string", "null"]},
+              "line": {"type": "integer", "minimum": 1},
+              "document": {"type": "integer", "minimum": 0}
+            }
+          },
+          "message": {"type": "string"},
+          "details": {"type": "array", "items": {"type": "string"}},
+          "suppressed": {"type": "boolean"},
+          "suppression": {"type": "object", "required": ["reason"]}
+        }
+      }
+    }
+  }
+}
