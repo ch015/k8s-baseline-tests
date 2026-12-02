@@ -66,7 +66,13 @@ def _emit(args: argparse.Namespace, r: output.ScanResult) -> int:
             sys.stdout.write(output.to_text(r))
     else:
         sys.stdout.write(text)
-    return EXIT_FINDINGS if r.failing() else EXIT_OK
+    if r.failing():
+        return EXIT_FINDINGS
+    if getattr(args, "fail_on_incomplete", False) and r.incomplete:
+        print(f"error: {len(r.incomplete)} resource type(s) could not be listed: {', '.join(r.incomplete)} "
+              "(--fail-on-incomplete)", file=sys.stderr)
+        return EXIT_CLUSTER
+    return EXIT_OK
 
 
 def _guard(fn):
@@ -251,6 +257,9 @@ def add_parser(sub: Any) -> None:
                    help="WRITES: run the runtime probe in a temporary kbt-probe-* namespace (deleted afterwards)")
     c.add_argument("--probe-image", default=pr.DEFAULT_IMAGE, help="agnhost image for --probe (pinned by digest)")
     c.add_argument("--yes", action="store_true", help="do not ask before --probe writes")
+    c.add_argument("--fail-on-incomplete", action="store_true",
+                   help="exit 3 when some resource types could not be listed (no permission or API error), "
+                        "instead of passing on the part that was read")
     common(c)
     c.set_defaults(func=cmd_cluster)
 

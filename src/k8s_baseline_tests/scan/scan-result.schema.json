@@ -16,7 +16,8 @@
     "target": {"type": "object"},
     "profile": {"enum": ["baseline", "restricted"]},
     "failOn": {"enum": ["critical", "high", "medium", "low", "info", "none"]},
-    "result": {"enum": ["pass", "fail"]},
+    "result": {"enum": ["pass", "fail", "not-evaluated"]},
+    "incomplete": {"type": "array", "items": {"type": "string"}},
     "summary": {
       "type": "object",
       "required": ["bySeverity", "active", "suppressed", "byRule"],

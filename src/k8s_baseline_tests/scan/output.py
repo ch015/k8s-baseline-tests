@@ -48,6 +48,12 @@ class ScanResult:
         c = Counter(f.severity for f in self.active)
         return {s: c.get(s, 0) for s in SEVERITIES}
 
+    @property
+    def incomplete(self) -> list[str]:
+        """Resource types that could not be listed (IMPL-REVIEW v0.3 m-6)."""
+        cov = self.coverage or {}
+        return sorted(set(cov.get("not_readable") or {}) | set(cov.get("errors") or {}))
+
     def failing(self) -> list[Finding]:
         if self.fail_on == "none":
             return []
@@ -64,10 +70,13 @@ def _target_line(r: ScanResult) -> str:
 
 
 def _verdict(r: ScanResult, *, md: bool = False) -> str:
+    gap = (f"; INCOMPLETE: {len(r.incomplete)} resource type(s) could not be listed, so this result does not "
+           f"cover them" if r.incomplete else "")
     if r.fail_on == "none":
-        return f"{len(r.active)} active finding(s); exit code not tied to severity (`--fail-on none`)"
+        return f"{len(r.active)} active finding(s); exit code not tied to severity (`--fail-on none`){gap}"
     word = "FAIL" if r.failing() else "PASS"
-    return (f"**{word}**" if md else word) + f" ({len(r.failing())} active finding(s) at or above `{r.fail_on}`)"
+    return ((f"**{word}**" if md else word) + f" ({len(r.failing())} active finding(s) at or above "
+            f"`{r.fail_on}`){gap}")
 
 
 def _where(f: Finding) -> str:
@@ -95,9 +104,7 @@ def to_text(r: ScanResult, *, max_rows: int = 50) -> str:
         L.append(f"... {len(r.active) - max_rows} more (see the Markdown/HTML/JSON report)")
     if r.probe:
         L.append("probe: " + "; ".join(f"{k} {v.get('result')}" for k, v in (r.probe.get("checks") or {}).items()))
-    fail = r.failing()
-    L.append(f"result: {'FAIL' if fail else 'PASS'} ({len(fail)} finding(s) at or above {r.fail_on})"
-             if r.fail_on != "none" else "result: findings reported, exit code not tied to severity (--fail-on none)")
+    L.append("result: " + _verdict(r).replace("`", ""))
     return "\n".join(L) + "\n"
 
 
@@ -113,7 +120,9 @@ def to_json(r: ScanResult) -> dict[str, Any]:
         "target": r.target,
         "profile": r.profile,
         "failOn": r.fail_on,
-        "result": "fail" if r.failing() else "pass",
+        # IMPL-REVIEW v0.3 m-2: with --fail-on none nothing was evaluated against a threshold
+        "result": "not-evaluated" if r.fail_on == "none" else ("fail" if r.failing() else "pass"),
+        "incomplete": r.incomplete,
         "summary": {"bySeverity": r.counts(), "active": len(r.active), "suppressed": len(r.suppressed),
                     "byRule": dict(sorted(Counter(f.rule for f in r.active).items()))},
         "inventory": r.inventory,
@@ -199,8 +208,13 @@ def to_sarif(r: ScanResult, *, base: Path | None = None) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ Markdown
 
+_MD_ESCAPE = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "|": "&#124;", "`": "&#96;", "[": "&#91;", "]": "&#93;",
+              "\n": " ", "\r": " "}
+
+
 def _md(s: Any) -> str:
-    return str(s).replace("|", "\\|").replace("\n", " ")
+    """Text from manifests is untrusted: no raw HTML, links or code spans survive (IMPL-REVIEW v0.3 m-1)."""
+    return "".join(_MD_ESCAPE.get(ch, ch) for ch in str(s))
 
 
 def to_markdown(r: ScanResult) -> str:
@@ -241,13 +255,13 @@ def to_markdown(r: ScanResult) -> str:
               "Refs: " + ", ".join(f"<{u}>" for u in rule.references), "",
               "| severity | object | location | detail |", "|---|---|---|---|"]
         for f in fs:
-            L.append(f"| {f.severity} | `{_md(f.obj.label())}` | {_md(_where(f))} | {_md('; '.join(f.details) or f.message)} |")
+            L.append(f"| {f.severity} | {_md(f.obj.label())} | {_md(_where(f))} | {_md('; '.join(f.details) or f.message)} |")
         L.append("")
     if r.suppressed:
         L += ["## Suppressed by the exceptions file", "", "| rule | object | reason | expires |", "|---|---|---|---|"]
         for f in r.suppressed:
             s = f.suppressed_by or {}
-            L.append(f"| {f.rule} | `{_md(f.obj.label())}` | {_md(s.get('reason'))} | {s.get('expires') or '-'} |")
+            L.append(f"| {f.rule} | {_md(f.obj.label())} | {_md(s.get('reason'))} | {s.get('expires') or '-'} |")
         L.append("")
     inv = r.inventory
     L += ["## Scanned objects", "",
@@ -290,9 +304,7 @@ def to_html(r: ScanResult) -> str:
          "<h1>kbt scan report</h1>",
          f"<p>{_e(_target_line(r))}<br><span class=mut>kbt {_e(__version__)}, profile {_e(r.profile)}, "
          f"fail on {_e(r.fail_on)}, started {_e(r.started_at)}</span></p>",
-         (f"<p>Result: <strong class={'fail' if failing else 'pass'}>{'FAIL' if failing else 'PASS'}</strong> "
-          f"({len(failing)} active finding(s) at or above {_e(r.fail_on)})</p>" if r.fail_on != "none" else
-          f"<p>Result: {len(r.active)} active finding(s); exit code not tied to severity (--fail-on none)</p>"),
+         f"<p>Result: <strong class={'fail' if failing else 'pass'}>{_e(_verdict(r).replace('`', ''))}</strong></p>",
          "<table><tr>" + "".join(f"<th>{s}</th>" for s in SEVERITIES) + "<th>suppressed</th></tr><tr>" +
          "".join(f"<td>{c[s]}</td>" for s in SEVERITIES) + f"<td>{len(r.suppressed)}</td></tr></table>"]
     if r.warnings:

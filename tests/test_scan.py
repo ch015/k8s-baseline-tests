@@ -405,7 +405,7 @@ def test_html_and_markdown_escape_object_names():
     html = output.to_html(r)
     assert "<script>" not in html and "&lt;script&gt;" in html
     md = output.to_markdown(r)
-    assert "\\|y" in md
+    assert "&#124;y" in md
 
 
 def test_rules_command_lists_catalog(capsys):
@@ -631,6 +631,8 @@ def test_reports_do_not_claim_pass_with_fail_on_none():
     assert "not tied to severity" in output.to_markdown(r)
 
 
+# ------------------------------------------------------------------ IMPL-REVIEW v0.3 regressions
+
 def crb(name, role, subjects, labels=None):
     meta = {"name": name, **({"labels": labels} if labels else {})}
     return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": meta,
@@ -718,3 +720,33 @@ def test_m3_context_is_pinned_after_it_is_shown(monkeypatch, capsys):
     assert main(["scan", "cluster", "--kubectl", "kubectl", "--fail-on", "none"]) == 0  # no --context given
     later = fake.argv[1:]  # everything after `config view`
     assert later and all(a[a.index("--context") + 1] == "kind-x" for a in later)
+
+
+def test_m1b_markdown_report_carries_no_raw_html_from_manifests():
+    evil = dep(name="p<img src=x onerror=alert(1)>", spec={"containers": [
+        {"name": "c</td><script>alert(3)</script>", "image": 'nginx:latest"><script>alert(4)</script>`[x](y)'}]})
+    r = output.ScanResult("manifests", {"inputs": ["t"]}, "restricted", "high", scan(evil))
+    md = output.to_markdown(r)
+    for bad in ("<script>", "</td>", "<img", "`[x]"):
+        assert bad not in md, bad
+    assert "&lt;script&gt;" in md
+
+
+def test_m2b_json_result_is_not_pass_under_fail_on_none(capsys):
+    assert main(["scan", "manifests", str(EXAMPLES / "insecure-app.yaml"), "--fail-on", "none", "--format", "json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    jsonschema.validate(data, output.schema())
+    assert data["result"] == "not-evaluated"
+
+
+def test_m6_unreadable_resources_mark_the_result_incomplete(monkeypatch, capsys, tmp_path):
+    fake = FakeKubectl({"namespaces": [ns_obj()]}, forbidden={"pods", "roles.rbac.authorization.k8s.io"})
+    monkeypatch.setattr(cl, "ReadOnlyKubectl", lambda **kw: ORIG_RO(runner=fake, **kw))
+    assert main(["scan", "cluster", "--kubectl", "kubectl"]) == 0
+    out = capsys.readouterr().out
+    assert "result: PASS" in out and "INCOMPLETE: 2 resource type(s)" in out
+    assert main(["scan", "cluster", "--kubectl", "kubectl", "--fail-on-incomplete"]) == 3
+    main(["scan", "cluster", "--kubectl", "kubectl", "--format", "json", "-o", str(tmp_path / "c.json")])
+    data = json.loads((tmp_path / "c.json").read_text())
+    assert data["incomplete"] == ["pods", "roles.rbac.authorization.k8s.io"]
+
