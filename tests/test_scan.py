@@ -610,3 +610,10 @@ def test_duplicate_objects_across_files_are_warned(capsys):
     assert code == 0
     assert any("Deployment/shop/web is defined 2 times" in w for w in data["warnings"])
 
+
+def test_reports_do_not_claim_pass_with_fail_on_none():
+    fs = scan(dep(spec={"containers": [{"name": "c", "image": "nginx"}]}))
+    r = output.ScanResult("manifests", {"inputs": ["t"]}, "restricted", "none", fs)
+    assert "PASS" not in output.to_markdown(r) and "PASS" not in output.to_html(r)
+    assert "not tied to severity" in output.to_markdown(r)
+

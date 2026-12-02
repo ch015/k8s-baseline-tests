@@ -63,6 +63,13 @@ def _target_line(r: ScanResult) -> str:
             f"document(s), {t.get('objects')} object(s))")
 
 
+def _verdict(r: ScanResult, *, md: bool = False) -> str:
+    if r.fail_on == "none":
+        return f"{len(r.active)} active finding(s); exit code not tied to severity (`--fail-on none`)"
+    word = "FAIL" if r.failing() else "PASS"
+    return (f"**{word}**" if md else word) + f" ({len(r.failing())} active finding(s) at or above `{r.fail_on}`)"
+
+
 def _where(f: Finding) -> str:
     if f.obj.source and f.obj.line:
         return f"{f.obj.source}:{f.obj.line}"
@@ -198,8 +205,7 @@ def to_markdown(r: ScanResult) -> str:
     L = [f"# kbt scan report", "",
          f"- Target: {_md(_target_line(r))}",
          f"- kbt {__version__}, Pod Security profile `{r.profile}`, fail on `{r.fail_on}`, started {r.started_at}",
-         f"- Result: **{'FAIL' if r.failing() else 'PASS'}** "
-         f"({len(r.failing())} active finding(s) at or above `{r.fail_on}`)", ""]
+         f"- Result: {_verdict(r, md=True)}", ""]
     L += ["| severity | " + " | ".join(SEVERITIES) + " | suppressed |",
           "|---|" + "---|" * (len(SEVERITIES) + 1),
           "| findings | " + " | ".join(str(c[s]) for s in SEVERITIES) + f" | {len(r.suppressed)} |", ""]
@@ -281,8 +287,9 @@ def to_html(r: ScanResult) -> str:
          "<h1>kbt scan report</h1>",
          f"<p>{_e(_target_line(r))}<br><span class=mut>kbt {_e(__version__)}, profile {_e(r.profile)}, "
          f"fail on {_e(r.fail_on)}, started {_e(r.started_at)}</span></p>",
-         f"<p>Result: <strong class={'fail' if failing else 'pass'}>{'FAIL' if failing else 'PASS'}</strong> "
-         f"({len(failing)} active finding(s) at or above {_e(r.fail_on)})</p>",
+         (f"<p>Result: <strong class={'fail' if failing else 'pass'}>{'FAIL' if failing else 'PASS'}</strong> "
+          f"({len(failing)} active finding(s) at or above {_e(r.fail_on)})</p>" if r.fail_on != "none" else
+          f"<p>Result: {len(r.active)} active finding(s); exit code not tied to severity (--fail-on none)</p>"),
          "<table><tr>" + "".join(f"<th>{s}</th>" for s in SEVERITIES) + "<th>suppressed</th></tr><tr>" +
          "".join(f"<td>{c[s]}</td>" for s in SEVERITIES) + f"<td>{len(r.suppressed)}</td></tr></table>"]
     if r.warnings:
