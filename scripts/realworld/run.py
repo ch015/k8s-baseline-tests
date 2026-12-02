@@ -153,6 +153,10 @@ def step_manifests(out: Path) -> None:
         (sdir / f"kbt-{name}.txt").write_text(p.stdout)
     p, timing["polaris"] = timed([bin_("polaris"), "audit", "--audit-path", str(mdir), "--format", "json",
                                   "--output-file", str(sdir / "polaris.json"), "--log-level", "error"])
+    # Same run without Polaris' built-in exemptions, to tell its default allow-list apart from rule differences.
+    p, timing["polaris-noexempt"] = timed([bin_("polaris"), "audit", "--audit-path", str(mdir), "--format", "json",
+                                           "--output-file", str(sdir / "polaris-noexempt.json"), "--log-level",
+                                           "error", "--disallow-config-exemptions"])
     cmd, env = kubescape_cmd(out, ["scan", "framework", "allcontrols", str(mdir), "--format", "json",
                                    "--output", str(sdir / "kubescape.json")])
     p, timing["kubescape"] = timed(cmd, env=env)
@@ -317,6 +321,9 @@ def step_cluster(out: Path) -> None:
     env = dict(os.environ, KUBECONFIG=kc)
     p, timing["polaris"] = timed([bin_("polaris"), "audit", "--context", CONTEXT, "--format", "json",
                                   "--output-file", str(sdir / "polaris.json"), "--log-level", "error"], env=env)
+    p, timing["polaris-noexempt"] = timed([bin_("polaris"), "audit", "--context", CONTEXT, "--format", "json",
+                                           "--output-file", str(sdir / "polaris-noexempt.json"), "--log-level",
+                                           "error", "--disallow-config-exemptions"], env=env)
     cmd, kenv = kubescape_cmd(out, ["scan", "framework", "allcontrols", "--kubeconfig", kc, "--kube-context", CONTEXT,
                                     "--host-scan=false", "--format", "json", "--output", str(sdir / "kubescape.json")])
     p, timing["kubescape"] = timed(cmd, env=kenv, check=False, timeout=3600)
@@ -454,13 +461,22 @@ def step_throughput(out: Path) -> None:
 
 # ------------------------------------------------------------------ compare
 
+KS_KINDS = frozenset({"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob",
+                      "ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding", "Namespace",
+                      "NetworkPolicy", "Service", "ConfigMap", "Secret", "Ingress", "User", "Group"})
+
+
 def _ks_objects(resource_id: str) -> list[tuple[str, str, str]]:
+    """Objects in a Kubescape resourceID: <ns>/<Kind>/<name> triples, possibly several (RBAC).
+
+    File scans separate them with "/path=<n>/api=<group>/<version>/", cluster scans with
+    "/<group>/<version>/", so the kind token is what anchors each triple.
+    """
+    toks = resource_id.split("/")
     out = []
-    for piece in resource_id.split("/path="):
-        parts = piece.split("/")
-        if len(parts) >= 3:
-            ns, kind, name = parts[-3], parts[-2], parts[-1]
-            out.append((kind, ns, name))
+    for i in range(1, len(toks) - 1):
+        if toks[i] in KS_KINDS:
+            out.append((toks[i], toks[i - 1], toks[i + 1]))
     return out
 
 
@@ -626,6 +642,12 @@ def step_compare(out: Path) -> None:
                        mapping, namespaces, cluster_names)
         result[mode] = rows
         md.append(compare_md(f"{mode} mode", rows))
+        if (d / "polaris-noexempt.json").exists():
+            rows2 = compare(load_kbt(d / "kbt.json"), load_polaris(d / "polaris-noexempt.json"),
+                            load_kubescape(d / "kubescape.json"), mapping, namespaces, cluster_names)
+            result[f"{mode}-polaris-noexempt"] = rows2
+            md.append(compare_md(f"{mode} mode, Polaris with --disallow-config-exemptions "
+                                 "(Kubescape columns unchanged)", rows2))
     kb = out / "cluster-scan" / "kube-bench.json"
     if kb.exists() and kb.read_text().strip().startswith("{"):
         result["kube-bench"] = kube_bench_summary(json.loads(kb.read_text()))
