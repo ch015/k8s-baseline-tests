@@ -88,9 +88,24 @@ def cmd_manifests(args: argparse.Namespace) -> int:
                              f"document(s), {res.skipped} skipped); pass --allow-empty if that is expected")
     target = {"inputs": list(args.paths), "files": res.files, "documents": res.documents, "bytes": res.bytes,
               "objects": len(res.objects)}
+    res.warnings += duplicate_warnings(res.objects)
     r = _finish(args, res.objects, mode="manifests", target=target, warnings=list(res.warnings),
                 coverage={"skipped_documents": res.skipped}, timing={"load": load_s}, started=started)
     return _emit(args, r)
+
+
+def duplicate_warnings(objects: list) -> list[str]:
+    """The same apiVersion/kind/namespace/name defined more than once (e.g. two overlays in one directory)."""
+    seen: dict[tuple[str, str, str, str], list[str]] = {}
+    for o in objects:
+        seen.setdefault((o.api_version.split("/")[0] if "/" in o.api_version else "", o.kind, o.namespace, o.name),
+                        []).append(f"{o.source}:{o.line}")
+    dups = [(k, v) for k, v in seen.items() if len(v) > 1]
+    out = [f"{k[1]}/{k[2] + '/' if k[2] else ''}{k[3]} is defined {len(v)} times ({', '.join(v[:3])}); "
+           "each copy is checked, scan one overlay or rendering at a time" for k, v in dups[:5]]
+    if len(dups) > 5:
+        out.append(f"... {len(dups) - 5} more objects defined more than once")
+    return out
 
 
 def _confirm_probe(args: argparse.Namespace, info: dict[str, Any]) -> None:

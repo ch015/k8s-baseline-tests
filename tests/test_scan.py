@@ -602,3 +602,11 @@ def test_reader_rbac_example_grants_exactly_what_cluster_mode_lists():
                 granted.add(f"{res}.{g}" if g else res)
     assert granted == {res for res, _ in cl.RESOURCES}
     assert not any("secrets" in g or "configmaps" in g for g in granted)
+
+
+def test_duplicate_objects_across_files_are_warned(capsys):
+    code = main(["scan", "manifests", str(EXAMPLES), "--fail-on", "none", "--format", "json"])
+    data = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert any("Deployment/shop/web is defined 2 times" in w for w in data["warnings"])
+
