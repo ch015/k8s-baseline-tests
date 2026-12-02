@@ -1,0 +1,56 @@
+# Least-privilege identity for `kbt scan cluster`: get/list on exactly the resource types kbt reads
+# (src/k8s_baseline_tests/scan/cluster.py RESOURCES). No Secrets, no ConfigMaps, no watch, no writes.
+# Verified on kind (docs/realworld-validation.md): a scan with this identity gives the same findings
+# as cluster-admin.
+#
+#   kubectl apply -f examples/kbt-scan-reader-rbac.yaml
+#   kubectl create token kbt-reader -n kbt-system --duration=1h   # put the token in a kubeconfig
+#
+# --probe needs more (create/delete namespaces, pods, networkpolicies); run it as a cluster admin.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kbt-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kbt-reader
+  namespace: kbt-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kbt-scan-reader
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, pods, replicationcontrollers, serviceaccounts, limitranges]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kbt-scan-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kbt-scan-reader
+subjects:
+  - kind: ServiceAccount
+    name: kbt-reader
+    namespace: kbt-system

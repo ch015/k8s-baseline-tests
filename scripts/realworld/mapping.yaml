@@ -1,0 +1,118 @@
+# Shared check categories for comparing kbt with Polaris v10.2.7 and Kubescape v4.0.21
+# (regolibrary v2.0.39, framework allcontrols) on the same objects
+# (scripts/realworld/run.py compare, docs/realworld-validation.md).
+# A category maps the IDs of each tool that test the same property. `level` is the unit compared:
+#   workload  - the controller object (Deployment, DaemonSet, ...), container results folded in
+#   namespace - a namespace counts if the tool flags it or any workload in it
+#   role      - the Role / ClusterRole that grants the permission
+#   binding   - the RoleBinding / ClusterRoleBinding
+# An empty list means the tool has no check for it (shown as "-", not as 0 findings).
+# kbt reports one KBT-RBAC-WILDCARD finding per wildcard rule entry and lists the narrower RBAC
+# rules it implies ("implies: KBT-RBAC-SECRETS, ..."); compare counts those implied rules too.
+schema_version: 1
+categories:
+  privileged:
+    level: workload
+    kbt: [KBT-PSS-PRIVILEGED]
+    polaris: [runAsPrivileged]
+    kubescape: [C-0057]
+  host-namespaces:
+    level: workload
+    kbt: [KBT-PSS-HOST-NAMESPACES]
+    polaris: [hostNetworkSet, hostPIDSet, hostIPCSet]
+    kubescape: [C-0038, C-0041, C-0275]
+  host-path:
+    level: workload
+    kbt: [KBT-PSS-HOSTPATH]
+    polaris: [hostPathSet]
+    kubescape: [C-0048]
+  host-ports:
+    level: workload
+    kbt: [KBT-PSS-HOST-PORTS]
+    polaris: [hostPortSet]
+    kubescape: [C-0044]
+  privilege-escalation:
+    level: workload
+    kbt: [KBT-PSS-PRIVILEGE-ESCALATION]
+    polaris: [privilegeEscalationAllowed]
+    kubescape: [C-0016]
+  run-as-root:
+    level: workload
+    kbt: [KBT-PSS-RUN-AS-NON-ROOT, KBT-PSS-RUN-AS-USER]
+    polaris: [runAsRootAllowed]
+    kubescape: [C-0013]
+  capabilities:
+    level: workload
+    kbt: [KBT-PSS-CAPABILITIES-BASELINE, KBT-PSS-CAPABILITIES-RESTRICTED]
+    polaris: [dangerousCapabilities, insecureCapabilities]
+    kubescape: [C-0046]
+  seccomp:
+    level: workload
+    kbt: [KBT-PSS-SECCOMP-BASELINE, KBT-PSS-SECCOMP-RESTRICTED]
+    polaris: [linuxHardening]
+    kubescape: [C-0055, C-0210]
+  readonly-root-fs:
+    level: workload
+    kbt: [KBT-POD-READONLY-ROOTFS]
+    polaris: [notReadOnlyRootFilesystem]
+    kubescape: [C-0017]
+  image-latest-tag:
+    level: workload
+    kbt: [KBT-IMG-LATEST]
+    polaris: [tagNotSpecified]
+    kubescape: []
+  memory-limit:
+    level: workload
+    kbt: [KBT-RES-MEMORY-LIMIT]
+    polaris: [memoryLimitsMissing]
+    kubescape: [C-0271]
+  requests:
+    level: workload
+    kbt: [KBT-RES-REQUESTS]
+    polaris: [cpuRequestsMissing, memoryRequestsMissing]
+    kubescape: [C-0268, C-0269]
+  sa-token-automount:
+    level: workload
+    kbt: [KBT-SA-TOKEN-AUTOMOUNT]
+    polaris: [automountServiceAccountToken]
+    kubescape: [C-0034]
+  networkpolicy-missing:
+    level: namespace
+    kbt: [KBT-NETPOL-MISSING, KBT-NETPOL-POD-UNSELECTED]
+    polaris: [missingNetworkPolicy]
+    kubescape: [C-0260]
+  rbac-secrets:
+    level: role
+    kbt: [KBT-RBAC-SECRETS]
+    polaris: []
+    kubescape: [C-0015]
+  rbac-wildcard:
+    level: role
+    kbt: [KBT-RBAC-WILDCARD]
+    polaris: []
+    kubescape: [C-0187]
+  rbac-exec:
+    level: role
+    kbt: [KBT-RBAC-POD-EXEC]
+    polaris: [clusterrolePodExecAttach, rolePodExecAttach]
+    kubescape: [C-0002]
+  rbac-escalate-impersonate:
+    level: role
+    kbt: [KBT-RBAC-ESCALATE-BIND, KBT-RBAC-IMPERSONATE]
+    polaris: []
+    kubescape: [C-0191, C-0065]
+  rbac-node-proxy:
+    level: role
+    kbt: [KBT-RBAC-NODE-PROXY]
+    polaris: []
+    kubescape: [C-0279]
+  rbac-token-create:
+    level: role
+    kbt: [KBT-RBAC-TOKEN-CREATE]
+    polaris: []
+    kubescape: [C-0282]
+  cluster-admin-binding:
+    level: binding
+    kbt: [KBT-RBAC-CLUSTER-ADMIN-BINDING]
+    polaris: [clusterrolebindingClusterAdmin, rolebindingClusterAdminClusterRole, rolebindingClusterAdminRole]
+    kubescape: [C-0035]

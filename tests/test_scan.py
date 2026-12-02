@@ -580,3 +580,15 @@ def test_probe_reports_findings_and_always_deletes_its_namespace():
                settle_seconds=0.2, sleep=lambda s: None)
     assert ["delete", "namespace", "kbt-probe-0123abcd"] in [a[1:4] for a in crash.argv]
 
+
+def test_reader_rbac_example_grants_exactly_what_cluster_mode_lists():
+    docs = list(yaml.safe_load_all((EXAMPLES / "kbt-scan-reader-rbac.yaml").read_text()))
+    role_doc = next(d for d in docs if d["kind"] == "ClusterRole")
+    granted = set()
+    for r in role_doc["rules"]:
+        assert sorted(r["verbs"]) == ["get", "list"]
+        for g in r["apiGroups"]:
+            for res in r["resources"]:
+                granted.add(f"{res}.{g}" if g else res)
+    assert granted == {res for res, _ in cl.RESOURCES}
+    assert not any("secrets" in g or "configmaps" in g for g in granted)
