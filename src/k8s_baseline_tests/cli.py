@@ -1,5 +1,6 @@
 """kbt command-line interface.
 
+User scanner:      scan manifests | scan cluster (read-only; --probe writes to a temporary namespace) | scan rules
 Offline commands:  lint-specs, generate, run, report, netpol run, pilot
 Network command:   fetch            (downloads pinned tools/data/CNI manifests, verifies SHA-256)
 Opt-in cluster:    cluster, gate, runtime, run --runtime, netpol run --runtime   (local kind + Docker only)
@@ -189,10 +190,17 @@ def cmd_pilot(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="kbt", description="k8s-baseline-tests v0.2 (PSS: static vs PSA; NetworkPolicy: static vs CNI)")
+    p = argparse.ArgumentParser(
+        prog="kbt",
+        description="k8s-baseline-tests: scan your own Kubernetes manifests or cluster (`kbt scan`), and the "
+                    "research benchmark comparing static checks with runtime enforcement (PSS vs PSA, "
+                    "NetworkPolicy vs CNI). Run `kbt <command> --help` for details.")
     p.add_argument("--version", action="version", version=f"kbt {__version__}")
     p.add_argument("--root", help="repository root (default: search upwards from the current directory)")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    from .scan.command import add_parser as add_scan
+    add_scan(sub)
 
     s = sub.add_parser("lint-specs", help="generate all cases and check schema + labels (offline)")
     s.set_defaults(func=cmd_lint_specs)
