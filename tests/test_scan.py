@@ -343,6 +343,12 @@ def test_cli_exit_codes_and_formats(tmp_path, capsys, monkeypatch):
     assert run_cli(["scan", "manifests", insecure, "--fail-on", "none"], capsys)[0] == 0
     assert run_cli(["scan", "manifests", str(EXAMPLES / "hardened-app.yaml"), "--fail-on", "low"], capsys)[0] == 0
     assert run_cli(["scan", "manifests", str(tmp_path / "missing.yaml")], capsys)[0] == 2
+    # an empty pipe (e.g. helm template failed) must not pass silently
+    code, _, err = run_cli(["scan", "manifests", "-"], capsys, stdin="", monkeypatch=monkeypatch)
+    assert code == 2 and "no Kubernetes objects" in err
+    (tmp_path / "values.yaml").write_text("replicaCount: 1\n")
+    assert run_cli(["scan", "manifests", str(tmp_path / "values.yaml")], capsys)[0] == 2
+    assert run_cli(["scan", "manifests", str(tmp_path / "values.yaml"), "--allow-empty"], capsys)[0] == 0
     (tmp_path / "bad.yaml").write_text("a: [\n")
     code, _, err = run_cli(["scan", "manifests", str(tmp_path / "bad.yaml")], capsys)
     assert code == 2 and "bad.yaml:" in err

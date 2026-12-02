@@ -81,6 +81,11 @@ def cmd_manifests(args: argparse.Namespace) -> int:
     t0 = time.monotonic()
     res = loader.load(args.paths)
     load_s = round(time.monotonic() - t0, 3)
+    if not res.objects and not args.allow_empty:
+        # An empty pipe usually means the renderer failed (`helm template ... | kbt scan manifests -`
+        # without pipefail); passing it would hide that in CI.
+        raise ScanInputError(f"no Kubernetes objects found in {', '.join(args.paths)} ({res.documents} "
+                             f"document(s), {res.skipped} skipped); pass --allow-empty if that is expected")
     target = {"inputs": list(args.paths), "files": res.files, "documents": res.documents, "bytes": res.bytes,
               "objects": len(res.objects)}
     r = _finish(args, res.objects, mode="manifests", target=target, warnings=list(res.warnings),
@@ -199,6 +204,8 @@ def add_parser(sub: Any) -> None:
                                     "`helm template` output. Directories are walked for .yaml/.yml/.json. "
                                     "Use - to read stdin.")
     m.add_argument("paths", nargs="+", metavar="PATH", help="file, directory, or - for stdin")
+    m.add_argument("--allow-empty", action="store_true",
+                   help="exit 0 when the input has no Kubernetes objects (default: input error, exit 2)")
     common(m)
     m.set_defaults(func=cmd_manifests)
 
