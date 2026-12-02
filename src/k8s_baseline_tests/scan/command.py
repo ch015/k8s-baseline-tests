@@ -45,15 +45,22 @@ def _finish(args: argparse.Namespace, objects: list, *, mode: str, target: dict[
                              started_at=started)
 
 
+def _write(path: Path, text: str) -> None:
+    try:
+        write_text(path, text)
+    except OSError as e:  # IMPL-REVIEW v0.3 m-4: an output error is a usage error (2), not "findings" (1)
+        raise ScanInputError(f"cannot write {path}: {e.strerror or e}") from None
+
+
 def _emit(args: argparse.Namespace, r: output.ScanResult) -> int:
     if args.out_dir:
         d = Path(args.out_dir)
         for fmt, name in OUT_DIR_FILES.items():
-            write_text(d / name, output.render(r, fmt))
+            _write(d / name, output.render(r, fmt))
         print(f"wrote {', '.join(str(d / n) for n in OUT_DIR_FILES.values())}", file=sys.stderr)
     text = output.render(r, args.format)
     if args.output:
-        write_text(Path(args.output), text)
+        _write(Path(args.output), text)
         print(f"wrote {args.output}", file=sys.stderr)
         if args.format != "text":
             sys.stdout.write(output.to_text(r))
@@ -132,6 +139,9 @@ def cmd_cluster(args: argparse.Namespace) -> int:
     kc = cl.ReadOnlyKubectl(kubectl=cl.resolve_kubectl(args.kubectl), context=args.context,
                             kubeconfig=args.kubeconfig, request_timeout=args.request_timeout)
     info = cl.target_info(kc)
+    # Pin the context that was shown (and confirmed for --probe): a later `kubectl config use-context`
+    # in another terminal must not redirect the remaining calls (IMPL-REVIEW v0.3 m-3).
+    kc.context = info.get("context") or kc.context
     _banner(info)
     print("mode: read-only (kubectl get/list only)" + ("; --probe will write to a kbt-probe-* namespace"
                                                          if args.probe else ""), file=sys.stderr)
@@ -166,6 +176,7 @@ def cmd_probe_cleanup(args: argparse.Namespace) -> int:
     kc = cl.ReadOnlyKubectl(kubectl=cl.resolve_kubectl(args.kubectl), context=args.context,
                             kubeconfig=args.kubeconfig)
     info = cl.target_info(kc)
+    kc.context = info.get("context") or kc.context
     _banner(info)
     if not args.yes:
         raise ScanInputError("probe-cleanup deletes kbt-probe-* namespaces; pass --yes to confirm")

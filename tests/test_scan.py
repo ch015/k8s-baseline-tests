@@ -524,9 +524,11 @@ def test_probe_kubectl_refuses_writes_outside_its_namespace():
 
 
 class ProbeFake:
-    def __init__(self, *, psa_default="admitted", psa_enforced="rejected", cni_enforces=True, fail_at=None):
+    def __init__(self, *, psa_default="admitted", psa_enforced="rejected", cni_enforces=True, fail_at=None,
+                 label_forbidden=False, timeout_on=None):
         self.psa_default, self.psa_enforced, self.cni = psa_default, psa_enforced, cni_enforces
         self.fail_at, self.policy, self.argv = fail_at, False, []
+        self.label_forbidden, self.labelled, self.timeout_on = label_forbidden, False, timeout_on
 
     def __call__(self, argv, **kw):
         self.argv.append(argv)
@@ -534,12 +536,18 @@ class ProbeFake:
         ok = lambda out="": subprocess.CompletedProcess(argv, 0, out, "")
         if self.fail_at and self.fail_at in a:
             raise RuntimeError("boom")
+        if self.timeout_on and self.timeout_on in a:
+            raise subprocess.TimeoutExpired(argv, 1)
+        if a[0] == "label":
+            if self.label_forbidden:
+                return subprocess.CompletedProcess(argv, 1, "", 'namespaces "x" is forbidden: User cannot patch')
+            self.labelled = True
         if a[0] == "create":
             body = yaml.safe_load(kw.get("input") or "{}")
             if body.get("kind") == "NetworkPolicy":
                 self.policy = True
             if "--dry-run=server" in a:
-                labelled = any("enforce=restricted" in " ".join(x) for x in self.argv)
+                labelled = self.labelled
                 verdict = self.psa_enforced if labelled else self.psa_default
                 if verdict == "rejected":
                     return subprocess.CompletedProcess(argv, 1, "", 'pods "x" is forbidden: violates PodSecurity "restricted:latest"')
@@ -547,6 +555,9 @@ class ProbeFake:
         if a[0] == "delete" and a[1] == "namespace":
             self.deleted = True
         if a[0] == "get":
+            if a[1] == "namespace" and "json" in a:
+                labels = {"pod-security.kubernetes.io/enforce": "restricted"} if self.labelled else {}
+                return ok(json.dumps({"metadata": {"name": a[2], "labels": labels}}))
             if a[1] == "namespace":
                 return ok("" if getattr(self, "deleted", False) else "namespace/" + a[2])
             if a[1] == "pod":
@@ -672,3 +683,38 @@ def test_m5_named_impersonation_and_token_minting_are_reported_one_level_lower()
     sec = {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": ["one"]}
     got = {f.rule: f.severity for f in scan(role([imp, tok, sec]))}
     assert got == {"KBT-RBAC-IMPERSONATE": "medium", "KBT-RBAC-TOKEN-CREATE": "low"}
+
+
+def test_m2_probe_without_label_rights_is_inconclusive_not_critical():
+    # PSA works (it would reject), but the label call is forbidden: the namespace stays unlabelled.
+    fake = ProbeFake(psa_default="admitted", psa_enforced="rejected", label_forbidden=True)
+    res, fs = pr.run(cl.ReadOnlyKubectl(runner=fake), context_label="kind-x", namespace="kbt-probe-0123abcd",
+                     settle_seconds=0.2, sleep=lambda s: None)
+    assert res["checks"]["psa-enforce"]["result"] == "inconclusive"
+    assert "forbidden" in res["checks"]["psa-enforce"]["evidence"]
+    assert "KBT-PROBE-PSA-NOT-ENFORCED" not in {f.rule for f in fs}
+    assert not any("kbt-priv-enforced" in " ".join(a) for a in fake.argv)  # not judged at all
+
+
+def test_m4_probe_timeouts_are_inconclusive_and_still_clean_up():
+    fake = ProbeFake(timeout_on="wait")
+    res, fs = pr.run(cl.ReadOnlyKubectl(runner=fake), context_label="kind-x", namespace="kbt-probe-0123abcd",
+                     settle_seconds=0.2, sleep=lambda s: None)
+    assert res["checks"]["netpol"]["result"] == "inconclusive" and "timed out" in res["checks"]["netpol"]["evidence"]
+    assert res["cleaned_up"]
+
+
+def test_m4_unwritable_output_is_exit_2_not_a_traceback(tmp_path, capsys):
+    ins = str(EXAMPLES / "insecure-app.yaml")
+    (tmp_path / "file").write_text("x")
+    assert main(["scan", "manifests", ins, "--out-dir", str(tmp_path / "file" / "sub")]) == 2
+    assert main(["scan", "manifests", ins, "-o", str(tmp_path / "file" / "r.json")]) == 2
+    assert "cannot write" in capsys.readouterr().err
+
+
+def test_m3_context_is_pinned_after_it_is_shown(monkeypatch, capsys):
+    fake = FakeKubectl({"namespaces": [ns_obj()]})
+    monkeypatch.setattr(cl, "ReadOnlyKubectl", lambda **kw: ORIG_RO(runner=fake, **kw))
+    assert main(["scan", "cluster", "--kubectl", "kubectl", "--fail-on", "none"]) == 0  # no --context given
+    later = fake.argv[1:]  # everything after `config view`
+    assert later and all(a[a.index("--context") + 1] == "kind-x" for a in later)

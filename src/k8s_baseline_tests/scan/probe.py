@@ -29,7 +29,7 @@ from typing import Any
 import yaml
 
 from .cluster import ReadOnlyKubectl
-from .model import Finding, Obj, WriteRefused
+from .model import ClusterAccessError, Finding, Obj, WriteRefused
 from .rules import BY_ID
 
 # registry.k8s.io e2e test image (Apache-2.0), same pin as the NetworkPolicy benchmark.
@@ -81,8 +81,13 @@ class ProbeKubectl:
 
     def _run(self, args: list[str], *, stdin: str | None = None, timeout: float = 120) -> subprocess.CompletedProcess:
         self.calls.append(tuple(args))
-        return self.ro.runner(self.ro.base() + args, capture_output=True, text=True, timeout=timeout,
-                              input=stdin)
+        try:
+            return self.ro.runner(self.ro.base() + args, capture_output=True, text=True, timeout=timeout,
+                                  input=stdin)
+        except subprocess.TimeoutExpired:
+            # IMPL-REVIEW v0.3 m-4: a slow API server makes the check inconclusive, it must not
+            # end the run with a traceback before the namespace is deleted.
+            return subprocess.CompletedProcess(args, 124, "", f"kubectl {args[0]} timed out after {timeout:.0f}s")
 
     def check_object(self, o: dict[str, Any]) -> None:
         kind, meta = o.get("kind"), o.get("metadata") or {}
@@ -115,6 +120,10 @@ class ProbeKubectl:
     def wait_ready(self, pod_name: str, seconds: int = 180) -> subprocess.CompletedProcess:
         return self._run(["wait", "--for=condition=Ready", f"pod/{pod_name}", "-n", self.namespace,
                           f"--timeout={seconds}s"], timeout=seconds + 30)
+
+    def get_namespace(self) -> dict[str, Any]:
+        p = self.ro.run("get", "namespace", self.namespace, "-o", "json")
+        return json.loads(p.stdout) if p.returncode == 0 and p.stdout else {}
 
     def get_json(self, *args: str) -> dict[str, Any]:
         p = self.ro.run("get", *args, "-n", self.namespace, "-o", "json")
@@ -192,9 +201,17 @@ def run(ro: ReadOnlyKubectl, *, context_label: str, image: str = DEFAULT_IMAGE,
             r = BY_ID["KBT-PROBE-PSA-DEFAULT-PRIVILEGED"]
             findings.append(Finding(r.id, r.severity, cluster_obj, r.title, [f"namespace {ns} without labels: {ev[:200]}"]))
 
-        # 2. enforce=restricted must reject the same pod
-        pk.label_namespace({PSS_ENFORCE: "restricted", f"{PSS_ENFORCE}-version": "latest"})
-        res, ev = _admission(pk.create(pod(ns, "kbt-priv-enforced", image, ["pause"], privileged=True), dry_run=True))
+        # 2. enforce=restricted must reject the same pod. Only judged once the label is really on the
+        # namespace: without patch rights the label call fails, and an unlabelled namespace admitting a
+        # privileged pod says nothing about PSA (IMPL-REVIEW v0.3 M-2).
+        lp = pk.label_namespace({PSS_ENFORCE: "restricted", f"{PSS_ENFORCE}-version": "latest"})
+        labels = ((pk.get_namespace().get("metadata") or {}).get("labels") or {}) if lp.returncode == 0 else {}
+        if lp.returncode != 0 or labels.get(PSS_ENFORCE) != "restricted":
+            res, ev = "inconclusive", ("could not label the probe namespace enforce=restricted: "
+                                       + (_out(lp) or f"labels after the call: {labels}"))
+        else:
+            res, ev = _admission(pk.create(pod(ns, "kbt-priv-enforced", image, ["pause"], privileged=True),
+                                           dry_run=True))
         checks["psa-enforce"] = {"result": res, "evidence": ev[:500]}
         if res == "admitted":
             r = BY_ID["KBT-PROBE-PSA-NOT-ENFORCED"]
@@ -207,7 +224,10 @@ def run(ro: ReadOnlyKubectl, *, context_label: str, image: str = DEFAULT_IMAGE,
             findings.append(Finding(r.id, r.severity, cluster_obj, r.title, [checks["netpol"]["evidence"][:300]]))
     finally:
         d = pk.delete_namespace()
-        cleaned = d.returncode == 0 and _wait_gone(ro, ns, sleep)
+        try:
+            cleaned = d.returncode == 0 and _wait_gone(ro, ns, sleep)
+        except ClusterAccessError:
+            cleaned = False
     return ({"namespace": ns, "image": image, "cleaned_up": cleaned, "checks": checks,
              "seconds": round(time.monotonic() - t0, 2), "kubectl_calls": [list(c) for c in pk.calls]}, findings)
 
