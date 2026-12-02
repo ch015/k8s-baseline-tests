@@ -13,6 +13,10 @@ on:
         description: "Also run the opt-in NetworkPolicy job (kindnet, 1 repeat)"
         type: boolean
         default: false
+      realworld:
+        description: "Also run the real-world kbt scan validation (public charts on kind, Polaris, Kubescape)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,6 +45,20 @@ jobs:
           uv run --python ${{ matrix.python }} kbt run experiments/sample.yaml --out results/sample
           cat results/sample/report.md
           uv run --python ${{ matrix.python }} kbt netpol run --out results/np
+      - name: kbt scan on the examples (exit codes are part of the contract)
+        run: |
+          set +e
+          uv run --python ${{ matrix.python }} kbt scan manifests examples/insecure-app.yaml --out-dir results/scan
+          test $? -eq 1 || exit 1
+          set -e
+          uv run --python ${{ matrix.python }} kbt scan manifests examples/hardened-app.yaml --fail-on low
+          python -c "import json; d=json.load(open('results/scan/findings.sarif')); assert d['version'] == '2.1.0'"
+      - name: Installed CLI works outside the checkout
+        run: |
+          uv tool install --python ${{ matrix.python }} .
+          cd "$RUNNER_TEMP"
+          kbt --version
+          kbt scan manifests "$GITHUB_WORKSPACE/examples/hardened-app.yaml" --fail-on low
 
   static-tools:
     runs-on: ubuntu-latest
@@ -102,3 +120,33 @@ jobs:
       - name: Delete cluster
         if: always()
         run: uv run kbt cluster down
+
+  realworld:
+    if: github.event_name == 'workflow_dispatch' && inputs.realworld
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.12.19"
+      - run: uv sync --locked
+      - name: Fetch pinned kind, kubectl, Helm, charts, Polaris, Kubescape (SHA-256 checked)
+        run: |
+          uv run kbt fetch runtime-tools
+          uv run kbt fetch realworld
+          uv run kbt fetch compare-tools
+      - name: Render, scan, install on kind, scan the cluster, compare
+        run: uv run python scripts/realworld/run.py render manifests throughput cluster scale compare --sizes 100x20 --out results/realworld
+      - name: Delete cluster
+        if: always()
+        run: uv run python scripts/realworld/run.py down --out results/realworld
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always()
+        with:
+          name: realworld
+          path: |
+            results/realworld/compare.md
+            results/realworld/*/kbt.json
+            results/realworld/scale/scale.json
+            results/realworld/throughput/throughput.json
