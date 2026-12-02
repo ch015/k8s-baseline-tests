@@ -98,6 +98,10 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         lines += fetch.fetch_tools(root, fetch.RUNTIME_TOOLS)
     if args.what in ("cni",):
         lines += fetch.fetch_cni(root)
+    if args.what == "realworld":
+        lines += fetch.fetch_realworld(root)
+    if args.what == "compare-tools":
+        lines += fetch.fetch_compare_tools(root)
     for ln in lines:
         print(ln)
     return 0
@@ -225,7 +229,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_report)
 
     s = sub.add_parser("fetch", help="NETWORK: download pinned tools/data and verify SHA-256")
-    s.add_argument("what", choices=["tools", "data", "all", "runtime-tools", "cni"])
+    s.add_argument("what", choices=["tools", "data", "all", "runtime-tools", "cni", "realworld", "compare-tools"],
+                   help="tools/data: benchmark static tools; runtime-tools: kind+kubectl; cni: Calico; "
+                        "realworld: helm + public charts; compare-tools: Polaris, Kubescape (+ offline rules)")
     s.set_defaults(func=cmd_fetch)
 
     for name, helptext in (("cluster", "OPT-IN: manage the local kind cluster"),

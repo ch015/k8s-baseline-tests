@@ -69,3 +69,72 @@ cni:
     url: "https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/calico.yaml"
     sha256: 3368e62807b949438842e31f46c9b6df741731b4c755d0a622dd062b2cb20495
     dest: cni/calico-v3.33.1.yaml
+# Real-world validation (`kbt fetch realworld`, docs/realworld-validation.md): Helm and public
+# charts at fixed versions. Chart digests are the `digest` field of each repository's
+# index.yaml (= SHA-256 of the .tgz), looked up 2026-12-02. All four charts are Apache-2.0.
+realworld:
+  helm:
+    version: v4.3.2
+    member: "{plat}/helm"
+    assets:
+      darwin-arm64: {url: "https://get.helm.sh/helm-v4.3.2-darwin-arm64.tar.gz", sha256: 6f3421de3a8cc2ac578c8cfb33b8edde290dde2871bc1bab12e24f2e5caeaa90}
+      darwin-amd64: {url: "https://get.helm.sh/helm-v4.3.2-darwin-amd64.tar.gz", sha256: 9e0068e9ae18c441d27388190ee7f53ae65eba44bfe910b40bdac44c4b51fa71}
+      linux-amd64: {url: "https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz", sha256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983}
+      linux-arm64: {url: "https://get.helm.sh/helm-v4.3.2-linux-arm64.tar.gz", sha256: df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0}
+  charts:
+    ingress-nginx:
+      version: 4.15.1
+      url: "https://github.com/kubernetes/ingress-nginx/releases/download/helm-chart-4.15.1/ingress-nginx-4.15.1.tgz"
+      sha256: 3eff0bd18151d6e6b1c441463410571443dda1ac78292cb189346628de784f0c
+      namespace: ingress-nginx
+    kube-prometheus-stack:
+      version: 94.4.0
+      url: "https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-94.4.0/kube-prometheus-stack-94.4.0.tgz"
+      sha256: f8f4ee31db0aa4501dee9464fcf945aadd3ce2f7b8b2cedbf07cfa36eff5f764
+      namespace: monitoring
+    argo-cd:
+      version: 10.20.4
+      url: "https://github.com/argoproj/argo-helm/releases/download/argo-cd-10.20.4/argo-cd-10.20.4.tgz"
+      sha256: e4bff97cb24481fdc6a55b5b9a9ce23df4e77b02e4d8319c3bd9c17d78038707
+      namespace: argocd
+    cert-manager:
+      version: v1.21.3
+      url: "https://charts.jetstack.io/charts/cert-manager-v1.21.3.tgz"
+      sha256: 9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+      namespace: cert-manager
+# Public scanners compared against kbt in the same validation (`kbt fetch compare-tools`).
+# Release-asset digests from the GitHub API, looked up 2026-12-02. Polaris and Kubescape are
+# Apache-2.0. Kubescape runs offline from the pinned regolibrary release below (no ARMO calls).
+compare_tools:
+  polaris:
+    version: v10.2.7
+    member: polaris
+    assets:
+      darwin-arm64: {url: "https://github.com/FairwindsOps/polaris/releases/download/v10.2.7/polaris_10.2.7_darwin_arm64.tar.gz", sha256: f528fc33ee94e40382837f983c218a985ba94955ca0453fc72c38ffc0c9cb445}
+      darwin-amd64: {url: "https://github.com/FairwindsOps/polaris/releases/download/v10.2.7/polaris_10.2.7_darwin_amd64.tar.gz", sha256: 8c09080c13f376fe193f1174cd078c22b00dc66385601b394b817f445a6f99cb}
+      linux-amd64: {url: "https://github.com/FairwindsOps/polaris/releases/download/v10.2.7/polaris_10.2.7_linux_amd64.tar.gz", sha256: ff861fcadb56563dbe7524835384bb4c5813c913ffa3fbe081e4fd1b6037fe81}
+      linux-arm64: {url: "https://github.com/FairwindsOps/polaris/releases/download/v10.2.7/polaris_10.2.7_linux_arm64.tar.gz", sha256: 8ea41fc82399d19e784155cec5962d2924ba0b2aee3f929d9a515548b916571e}
+  kubescape:
+    version: v4.0.21
+    member: null
+    assets:
+      darwin-arm64: {url: "https://github.com/kubescape/kubescape/releases/download/v4.0.21/kubescape_4.0.21_darwin_arm64", sha256: f18164756314d364247983b75c4dd2f38546350f83fb63807f09ee53b99800e7}
+      darwin-amd64: {url: "https://github.com/kubescape/kubescape/releases/download/v4.0.21/kubescape_4.0.21_darwin_amd64", sha256: 27813435256a0efbdc1bba20317fa00f364860d85744a6c25ae456bf13ee07f1}
+      linux-amd64: {url: "https://github.com/kubescape/kubescape/releases/download/v4.0.21/kubescape_4.0.21_linux_amd64", sha256: 7a997a0d46ea37f83fa33d318e615721f569f3721b36a96f7f2c0254b6570fae}
+      linux-arm64: {url: "https://github.com/kubescape/kubescape/releases/download/v4.0.21/kubescape_4.0.21_linux_arm64", sha256: 7a4c963e3b173380dca2788c0a24144cc8a793e731edc28b902bf26a3d98c649}
+  kubescape-artifacts:
+    version: v2.0.39
+    dest: kubescape-artifacts
+    files:
+      allcontrols.json: {url: "https://github.com/kubescape/regolibrary/releases/download/v2.0.39/allcontrols", sha256: 248025699ce65972235f64976589198bd5d0f4b0ea02664d8f652d5f1ac6e746}
+      exceptions.json: {url: "https://github.com/kubescape/regolibrary/releases/download/v2.0.39/exceptions", sha256: e7f1ad0e9dcae362c4b365ea1dde9f22d8663d9c9e4ca51c84a5f5c71618ec4b}
+      attack-tracks.json: {url: "https://github.com/kubescape/regolibrary/releases/download/v2.0.39/attack_tracks", sha256: 639489614760f294c1432bfa03c12909e401abc3595135098a80a474919b419c}
+      # written as controls-inputs.json = .settings.postureControlInputs (the shape --use-artifacts-from reads)
+      default_config_inputs.json: {url: "https://github.com/kubescape/regolibrary/releases/download/v2.0.39/default_config_inputs", sha256: 6e05e01793eecc8dad788ae3b0d83138ae9eddb6f5932c113ae1bd8ffc97b8c7}
+  # kube-bench's own Job manifest at the release tag; run.py swaps the image for the digest below
+  # (docker.io/aquasec/kube-bench:v0.17.0 multi-arch index, looked up 2026-12-02) and adds --json.
+  kube-bench-job:
+    version: v0.17.0
+    url: "https://raw.githubusercontent.com/aquasecurity/kube-bench/v0.17.0/job.yaml"
+    sha256: 114ca7f6eb41e20bfcc141678c1d2ea2adf1a307d59fae59d2e3839dc9cf8e31
+    image: "docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea"

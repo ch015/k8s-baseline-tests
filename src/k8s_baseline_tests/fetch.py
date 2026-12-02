@@ -16,7 +16,7 @@ from pathlib import Path
 from .static.tools import cache_dir, platform_key
 from .util import KbtError, load_yaml, sha256_bytes
 
-USER_AGENT = "k8s-baseline-tests-fetch/0.2"
+USER_AGENT = "k8s-baseline-tests-fetch/0.3"
 STATIC_TOOLS = ("kubeconform", "kube-score", "kyverno")
 RUNTIME_TOOLS = ("kind", "kubectl")
 
@@ -40,8 +40,11 @@ def _safe_members(tar: tarfile.TarFile) -> None:
             raise KbtError(f"unsafe archive member {m.name}")
 
 
-def fetch_tools(root: Path, names: tuple[str, ...], *, plat: str | None = None) -> list[str]:
-    spec = load_yaml(root / "specs" / "downloads.yaml")["tools"]
+def fetch_tools(root: Path, names: tuple[str, ...], *, plat: str | None = None,
+                section: str = "tools") -> list[str]:
+    spec = load_yaml(root / "specs" / "downloads.yaml")
+    for key in section.split("."):
+        spec = spec[key]
     plat = plat or platform_key()
     bindir = cache_dir(root) / "bin"
     bindir.mkdir(parents=True, exist_ok=True)
@@ -54,11 +57,12 @@ def fetch_tools(root: Path, names: tuple[str, ...], *, plat: str | None = None) 
         data = _download(asset["url"], asset["sha256"])
         target = bindir / name
         if item.get("member"):
+            want = item["member"].format(plat=plat)
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
                 _safe_members(tar)
-                member = tar.extractfile(item["member"])
+                member = tar.extractfile(want)
                 if member is None:
-                    raise KbtError(f"{name}: {item['member']} not in archive")
+                    raise KbtError(f"{name}: {want} not in archive")
                 body = member.read()
         else:
             body = data
@@ -109,4 +113,36 @@ def fetch_cni(root: Path) -> list[str]:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
         done.append(f"{name} {item['version']} sha256 ok -> {dest}")
+    return done
+
+
+def fetch_realworld(root: Path) -> list[str]:
+    """Helm and the pinned public charts for docs/realworld-validation.md."""
+    done = fetch_tools(root, ("helm",), section="realworld")
+    spec = load_yaml(root / "specs" / "downloads.yaml")["realworld"]["charts"]
+    dest = cache_dir(root) / "charts"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, item in sorted(spec.items()):
+        target = dest / f"{name}-{item['version']}.tgz"
+        target.write_bytes(_download(item["url"], item["sha256"]))
+        done.append(f"chart {name} {item['version']} sha256 ok -> {target}")
+    return done
+
+
+def fetch_compare_tools(root: Path) -> list[str]:
+    """Polaris, Kubescape and Kubescape's pinned regolibrary artifacts (offline use)."""
+    import json
+
+    done = fetch_tools(root, ("polaris", "kubescape"), section="compare_tools")
+    art = load_yaml(root / "specs" / "downloads.yaml")["compare_tools"]["kubescape-artifacts"]
+    dest = cache_dir(root) / art["dest"]
+    dest.mkdir(parents=True, exist_ok=True)
+    for fname, f in sorted(art["files"].items()):
+        data = _download(f["url"], f["sha256"])
+        if fname == "default_config_inputs.json":
+            inputs = json.loads(data)["settings"]["postureControlInputs"]
+            (dest / "controls-inputs.json").write_text(json.dumps(inputs, indent=1), encoding="utf-8")
+        else:
+            (dest / fname).write_bytes(data)
+    done.append(f"kubescape regolibrary {art['version']} ({len(art['files'])} files) sha256 ok -> {dest}")
     return done
