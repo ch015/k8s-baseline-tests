@@ -282,7 +282,10 @@ def test_system_objects_and_owned_objects_are_skipped_unless_asked():
     boot = role([{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}], name="cluster-admin",
                 labels={"kubernetes.io/bootstrapping": "rbac-defaults"})
     sys_dep = dep(ns="kube-system", spec={"containers": [{"name": "c", "image": "a", "securityContext": {"privileged": True}}]})
-    assert scan(boot, sys_dep) == []
+    kubeadm = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
+               "metadata": {"name": "kubeadm:cluster-admins"}, "roleRef": {"kind": "ClusterRole", "name": "cluster-admin"},
+               "subjects": [{"kind": "Group", "name": "kubeadm:cluster-admins"}]}
+    assert scan(boot, sys_dep, kubeadm) == []  # kind/kubeadm default binding seen on the real kind cluster
     assert {"KBT-RBAC-WILDCARD", "KBT-PSS-PRIVILEGED"} <= rules_of(scan(boot, sys_dep, include_system=True))
     owned = dep(kind="Pod")
     owned["metadata"]["ownerReferences"] = [{"kind": "ReplicaSet", "name": "x", "controller": True}]

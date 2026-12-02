@@ -65,7 +65,8 @@ def is_system(o: Obj) -> bool:
         return True
     if o.kind in ("ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding"):
         labels = o.meta.get("labels") or {}
-        return labels.get(BOOTSTRAP_LABEL) == "rbac-defaults" or o.name.startswith("system:")
+        # kubeadm (and so kind) also installs kubeadm:* bindings, e.g. kubeadm:cluster-admins.
+        return labels.get(BOOTSTRAP_LABEL) == "rbac-defaults" or o.name.startswith(("system:", "kubeadm:"))
     return False
 
 
