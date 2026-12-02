@@ -1,0 +1,14 @@
+# Example exceptions (allow-list) file: `kbt scan manifests examples/insecure-app.yaml --exceptions examples/exceptions.yaml`
+# Each entry needs a reason; an expired entry is ignored with a warning, and an entry that matches
+# nothing is reported so the list does not rot.
+version: 1
+exceptions:
+  - rules: [KBT-PSS-HOSTPATH, KBT-PSS-VOLUME-TYPES]
+    kind: Deployment
+    namespace: shop
+    name: web
+    reason: "example: the web build agent talks to the node's Docker socket (tracked in TICKET-123)"
+    expires: 2099-12-31
+  - rules: ["KBT-IMG-*"]
+    namespace: shop
+    reason: "example: image pinning is enforced by the registry admission policy instead"
